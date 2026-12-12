@@ -1,0 +1,9 @@
+# Development guide
+
+Use Node 24, npm ci, npm run lint, npm test and npm run build. The last step uses esbuild and the system zip utility. Load dist as an unpacked extension. Reload after rebuilding. Format with npx prettier --write src tests. Keep remote scripts, persistent content permissions and raw recordings out of the extension.
+
+On Linux install Chromium via npx playwright install --with-deps chromium. Install xdotool, xvfb, xauth and zip. Use an isolated display without other windows. Run xvfb-run -a -s '-screen 0 1500x1000x24' npm run browser. The test uses a temporary browser profile with sandbox disabled for the container and serves only its loopback fixture. Do not reuse it for normal browsing. Set VISUAL=1 to test video or add SLOW=1 for the challenging slow-motion case. The latter can time out. npm run speech requires espeak-ng and FFmpeg with MP3 encoding. COMPETING=1 npm test repeats the intentionally competing-signal experiment. Tests regenerate result files. Inspect all counts, including rejections.
+
+Use small PRs with a deterministic regression and signed ground truth. Run npm audit and review package-lock license changes. Playwright can regenerate icons and promotions with node assets/icons.mjs and node assets/promo.mjs. The CI workflow prepares a draft GitHub Release on version tags. No store publication is configured.
+
+For background regression testing run npm run background. The default bilingual fixture shares only the bed. CONTROL=1 shares the voice and changes the bed. DUEL=1 places the same voice at a competing offset. DRY=1 removes the bed. SPEECH=1 npm run browser adds independent centered English and French TTS to a shared stereo bed and checks that the side path actually won. Avoid running CPU-intensive encoders during browser timing measurements.

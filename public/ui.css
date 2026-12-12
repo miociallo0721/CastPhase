@@ -1,0 +1,222 @@
+:root {
+  color-scheme: dark;
+  --bg: #101416;
+  --panel: #1a2023;
+  --line: #333c40;
+  --fg: #edf5f4;
+  --dim: #a7b5bb;
+  --green: #65e7bd;
+  --warn: #ffbf78;
+}
+.light {
+  color-scheme: light;
+  --bg: #eef2f4;
+  --panel: white;
+  --line: #d2dcdf;
+  --fg: #152227;
+  --dim: #526268;
+  --green: #00745a;
+  --warn: #995100;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 14px/1.5 system-ui;
+}
+main {
+  width: 404px;
+  padding: 16px;
+  margin: auto;
+}
+.wide main {
+  width: min(1120px, 100%);
+  padding: 32px;
+}
+header,
+nav,
+footer,
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+header {
+  margin-bottom: 20px;
+}
+header strong {
+  font-size: 20px;
+  letter-spacing: -0.8px;
+}
+img {
+  width: 32px;
+}
+i {
+  flex: 1;
+}
+button,
+select,
+input {
+  font: inherit;
+  accent-color: var(--green);
+  color: inherit;
+  max-width: 100%;
+}
+button,
+select,
+input[type="number"] {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  padding: 6px 9px;
+  border-radius: 6px;
+}
+button,
+select {
+  cursor: pointer;
+}
+button:hover,
+select:hover {
+  border-color: var(--green);
+}
+button[aria-pressed="true"],
+.primary {
+  background: var(--green);
+  color: var(--bg);
+  font-weight: 600;
+}
+.danger,
+#error {
+  color: var(--warn);
+}
+section,
+article,
+details {
+  background: var(--panel);
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  margin: 12px 0;
+}
+article {
+  margin: 0;
+  min-width: 0;
+}
+.wide article {
+  padding: 22px;
+}
+h2 {
+  font-size: 16px;
+  margin: 8px 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+small,
+label,
+footer,
+p {
+  color: var(--dim);
+  font-size: 13px;
+}
+b {
+  color: var(--green);
+  font: 600 12px monospace;
+  letter-spacing: 1px;
+}
+output {
+  font: 24px monospace;
+}
+meter {
+  width: 100%;
+  height: 12px;
+  accent-color: var(--green);
+}
+.row {
+  margin: 7px 0;
+}
+input[type="number"] {
+  width: 90px;
+}
+input[type="range"] {
+  width: 110px;
+  vertical-align: middle;
+}
+#tracks {
+  display: grid;
+  gap: 12px;
+  margin: 16px 0;
+}
+.wide #tracks {
+  grid-template-columns: repeat(auto-fit, minmax(min(410px, 100%), 1fr));
+}
+canvas {
+  width: 100%;
+  background: var(--bg);
+  height: 88px;
+  margin-top: 8px;
+}
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  color: var(--dim);
+}
+summary {
+  cursor: pointer;
+}
+footer {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  margin-top: 16px;
+}
+p {
+  margin: 6px 0;
+}
+nav {
+  margin-top: 12px;
+}
+#error {
+  overflow-wrap: anywhere;
+}
+body:not(.wide) {
+  font-size: 13px;
+}
+body:not(.wide) main {
+  padding: 12px;
+}
+body:not(.wide) article {
+  padding: 10px 12px;
+}
+body:not(.wide) header {
+  margin-bottom: 10px;
+}
+body:not(.wide) nav,
+body:not(.wide) .row {
+  margin: 4px 0;
+  gap: 6px;
+}
+body:not(.wide) #tracks {
+  gap: 8px;
+  margin: 10px 0;
+}
+body:not(.wide) h2 {
+  margin: 4px 0;
+  font-size: 14px;
+}
+body:not(.wide) :is(select, button, input[type="number"]) {
+  padding: 4px 6px;
+}
+body:not(.wide) output {
+  font-size: 20px;
+}
+body:not(.wide) p {
+  margin: 3px 0;
+}
+aside {
+  font-size: 12px;
+  color: var(--dim);
+}

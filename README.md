@@ -1,1 +1,68 @@
 # CastPhase
+
+**Your screen. Your commentary. In sync.**
+
+English · [简体中文](README.zh-CN.md) · [Download 0.9.0 prerelease](https://github.com/miociallo0721/CastPhase/raw/main/release/CastPhase.zip) · [Demo](assets/demo.gif)
+
+Watch a race on one site and listen to commentary from another. CastPhase uses the engine sounds, crowd reactions or game effects shared by both broadcasts to estimate their timing difference. The commentators can speak different languages.
+
+CastPhase runs locally in Chromium. It requires no account or server and uploads no media. [Privacy policy](PRIVACY.md)
+
+![CastPhase mixing two local test broadcasts in Chromium](assets/console.png)
+
+## Get started
+
+1. Extract [CastPhase.zip](release/CastPhase.zip). Open `chrome://extensions` or `edge://extensions`, enable **Developer mode**, then choose **Load unpacked**. Select the folder containing `manifest.json`. From a checkout, select `dist/` directly.
+2. Play the video you want to watch with sound enabled. Open CastPhase from the toolbar or press **Alt+Shift+U**. Choose **Connect this tab**. The first connected tab is the picture reference.
+3. Repeat in each commentary tab. Each tab needs its own authorization. Leave the players unmuted. You can close the popup.
+4. Keep **Background** selected. When **Locked** appears, check a whistle, impact or gear change. Select **Commentary** in the mixer to hear only the other feed.
+5. Choose **Stop all** to release capture. Any player seek you requested stays in effect.
+
+## Timing and mixing
+
+| What you see | What to do |
+| --- | --- |
+| Positive estimate | Commentary arrives early. Auto delays the audio. Use Trim for small signed corrections. |
+| Negative estimate | Commentary arrives late. Try **Rewind reference** if the player supports DVR, or pause the picture for the indicated duration. |
+| Buffering | Wait for enough history. A 180-second offset needs more than 180 seconds of capture. |
+| No reliable match | Check that both broadcasts include the same event sound. Turn off Auto for a manual delay, or reconnect with **Include video** enabled on both tabs and try Visual or Hybrid. |
+
+The large number shows the delay already applied. The score measures similarity and has no probability interpretation. **Reacquire** clears matching evidence and retains the current delay while searching.
+
+Open **Console** for per-source gain, pan, mute, solo, mono, RMS leveling, site presets, waveform snapshots, output spectrum, timing history and filtered diagnostic export.
+
+## How background matching works
+
+The Manifest V3 service worker authorizes capture. An offscreen Web Audio graph keeps the mix playing. A worker first checks the stereo channel difference, which can cancel a centered voice. For mono or insufficient stereo evidence, a spectral mask reduces the influence of speech peaks. The matcher compares changes across frequency bands and checks candidate delays in quieter moments on both feeds. This filtering affects analysis only. You still hear the original commentary.
+
+[Architecture and signal processing](docs/DESIGN.md) · [Security](SECURITY.md)
+
+## Test results and limits
+
+These controlled tests used synthetic speech and generated background audio. Each row covers 40 trials. The tests reuse a small set of voices and sounds.
+
+| Input | Result |
+| --- | --- |
+| Shared background, English and French commentary | 40 matched the background |
+| Shared voice and background at competing offsets | 33 matched the background, 7 rejected |
+| Same voice, unrelated backgrounds | 40 rejected |
+| Voice alone, no background | 40 rejected |
+
+In Linux Chromium 160, two stereo browser trials with a nominal 750 ms difference measured 754.7 and 756.8 ms. A mono trial measured 816.5 ms. These are input estimates from local test pages. Physical playback latency and live sports broadcasts remain unverified. [Full test report in Chinese](docs/REPORT.md) · [Raw data](docs/)
+
+CastPhase uses Chromium 116+ APIs. Chrome Stable, Edge and long sessions need further testing. Each source reserves about 66 MiB for stereo history alone. Protected media may return silence or black video. Large corrections can repeat or skip content. Competing background sounds can cause false matches.
+
+## Build and test
+
+Install Node.js 24 and zip, then run the following from the project root.
+
+```sh
+npm ci
+npm run lint
+npm test
+npm run build
+```
+
+The build produces `dist/` and `release/CastPhase.zip`. See the [development guide](CONTRIBUTING.md) for speech tests, Chromium automation and contribution instructions.
+
+[MIT License](LICENSE)

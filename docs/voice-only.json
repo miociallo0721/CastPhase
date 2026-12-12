@@ -1,0 +1,40 @@
+{
+  "priming": 150,
+  "rows": [
+    {
+      "snr": 18,
+      "n": 8,
+      "accepted": 0,
+      "errors": [],
+      "times": []
+    },
+    {
+      "snr": 6,
+      "n": 8,
+      "accepted": 0,
+      "errors": [],
+      "times": []
+    },
+    {
+      "snr": 0,
+      "n": 8,
+      "accepted": 0,
+      "errors": [],
+      "times": []
+    },
+    {
+      "snr": -6,
+      "n": 8,
+      "accepted": 0,
+      "errors": [],
+      "times": []
+    },
+    {
+      "snr": -12,
+      "n": 8,
+      "accepted": 0,
+      "errors": [],
+      "times": []
+    }
+  ]
+}

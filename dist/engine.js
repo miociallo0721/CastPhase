@@ -1,0 +1,322 @@
+"use strict";
+(() => {
+  // src/engine.ts
+  var channels = /* @__PURE__ */ new Map();
+  var events = [];
+  var generation = 0;
+  var meter;
+  var bins = new Uint8Array(128);
+  var samples = new Float32Array(256);
+  function output() {
+    if (!channels.size) return {};
+    meter.getByteFrequencyData(bins);
+    meter.getFloatTimeDomainData(samples);
+    return {
+      spectrum: Array.from(bins),
+      outPeak: Math.max(...samples.map(Math.abs))
+    };
+  }
+  var ctx;
+  var worker;
+  var master;
+  var ref = 0;
+  var busy = false;
+  var cost = 0;
+  var mode = "audio";
+  var session = "";
+  var route = "mix";
+  var last = 0;
+  function log(message) {
+    events.unshift((/* @__PURE__ */ new Date()).toLocaleTimeString() + " " + message);
+    events.splice(40);
+  }
+  function routeAll() {
+    const solo = [...channels.values()].some((c) => c.s.solo);
+    for (const { s, gain, pan, line } of channels.values()) {
+      const audible = !s.mute && (solo ? s.solo : route === "mix" || route === "monitor" === (s.id === ref));
+      gain.gain.setTargetAtTime(
+        audible ? s.volume * (s.normalize ? s.factor ?? 1 : 1) : 0,
+        ctx.currentTime,
+        0.015
+      );
+      pan.pan.setTargetAtTime(s.pan, ctx.currentTime, 0.015);
+      s.target = s.id === ref ? 0 : Math.min(18e4, Math.max(0, (s.auto ? s.base : 0) + s.trim));
+      line.port.postMessage({ ms: s.target, mono: s.mono });
+    }
+  }
+  function reset() {
+    generation++;
+    worker?.postMessage({ reset: true });
+    for (const { s } of channels.values())
+      Object.assign(s, {
+        ms: null,
+        stable: false,
+        audio: null,
+        video: null,
+        conflict: false,
+        drift: null
+      });
+    log("Analyzing");
+  }
+  async function init() {
+    session = crypto.randomUUID();
+    ctx = new AudioContext({ sampleRate: 48e3 });
+    await ctx.audioWorklet.addModule("processor.js");
+    master = ctx.createDynamicsCompressor();
+    master.threshold.value = -2;
+    master.knee.value = 0;
+    master.ratio.value = 20;
+    master.attack.value = 2e-3;
+    meter = ctx.createAnalyser();
+    meter.fftSize = 256;
+    master.connect(meter).connect(ctx.destination);
+    worker = new Worker("worker.js");
+    busy = false;
+    worker.onerror = () => {
+      log("Worker error");
+      busy = false;
+    };
+    worker.onmessage = ({ data: d }) => {
+      if ("cost" in d) {
+        cost = d.cost;
+        busy = false;
+        return;
+      }
+      if (d.generation !== generation) return;
+      const s = channels.get(d.id)?.s;
+      if (!s || s.id === ref) return;
+      if (!!s.stable !== !!d.stable)
+        log(d.stable ? "Match confirmed" : "Match lost");
+      Object.assign(s, { stable: false, drift: null }, d);
+      if (d.stable && d.ms < 0 && s.base) {
+        s.base = 0;
+        routeAll();
+      }
+      if (d.stable && d.ms >= 0 && Math.abs(s.base - d.ms) > 1) {
+        s.base = Math.abs(s.base - d.ms) < 12 ? 0.6 * s.base + 0.4 * d.ms : d.ms;
+        routeAll();
+      }
+      s.history.push([d.ms ?? null, d.audio?.score ?? d.video?.score ?? null]);
+      s.history.splice(0, Math.max(0, s.history.length - 120));
+    };
+    await ctx.resume();
+  }
+  function remove(id) {
+    const c = channels.get(id);
+    if (!c) return;
+    channels.delete(id);
+    c.stream.getTracks().forEach((t) => t.stop());
+    c.input.disconnect();
+    c.line.port.postMessage({ stop: true });
+    c.line.port.close();
+    c.line.disconnect();
+    c.gain.disconnect();
+    c.pan.disconnect();
+    if (c.video) c.video.srcObject = null;
+    worker.postMessage({ drop: true, id });
+    log("Disconnected");
+    if (id === ref) {
+      ref = channels.keys().next().value ?? 0;
+      route = "mix";
+      reset();
+      for (const { s } of channels.values()) s.base = 0;
+    }
+    if (!channels.size) {
+      worker.terminate();
+      meter.disconnect();
+      master.disconnect();
+      void ctx.close();
+      mode = "audio";
+      session = "";
+    } else routeAll();
+  }
+  async function add(d) {
+    if (channels.has(d.id)) throw Error("Already connected");
+    const mandatory = { chromeMediaSource: "tab", chromeMediaSourceId: d.token };
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { mandatory },
+      video: d.visual ? {
+        mandatory: {
+          ...mandatory,
+          maxWidth: 640,
+          maxHeight: 360,
+          maxFrameRate: 5
+        }
+      } : false
+    });
+    try {
+      if (!channels.size) await init();
+      const input = ctx.createMediaStreamSource(stream), line = new AudioWorkletNode(ctx, "line", { outputChannelCount: [2] }), gain = ctx.createGain(), pan = ctx.createStereoPanner();
+      input.connect(line).connect(gain).connect(pan).connect(master);
+      const { sampleRate, channelCount } = stream.getAudioTracks()[0].getSettings();
+      const s = {
+        id: d.id,
+        title: d.title,
+        site: d.site,
+        sampleRate,
+        channelCount,
+        visual: d.visual,
+        volume: 1,
+        pan: 0,
+        auto: true,
+        base: 0,
+        trim: 0,
+        applied: 0,
+        available: 0,
+        history: [],
+        crop: 10,
+        gaps: 0
+      };
+      const c = { s, input, line, gain, pan, stream };
+      if (d.visual) {
+        const v = c.video = document.createElement("video");
+        v.muted = true;
+        v.srcObject = stream;
+        v.play().catch(() => log("Video unavailable"));
+      }
+      channels.set(d.id, c);
+      if (!ref) ref = d.id;
+      line.port.onmessage = ({ data }) => {
+        if (!channels.has(d.id)) return;
+        const { p, side, ...metrics } = data;
+        if (s.t && s.t + 1 !== data.t) {
+          s.gaps++;
+          reset();
+        }
+        if (s.normalize && data.rms > 3e-3) {
+          s.energy = 0.98 * (s.energy ?? 0.01) + 0.02 * data.rms ** 2;
+          if (data.t % 25 === 0) {
+            s.factor = Math.min(2, Math.max(0.4, 0.1 / Math.sqrt(s.energy)));
+            routeAll();
+          }
+        }
+        Object.assign(s, metrics);
+        s.wave = Array.from(p);
+        worker.postMessage({ id: d.id, p, side, t: data.t }, [
+          p.buffer,
+          side.buffer
+        ]);
+      };
+      line.onprocessorerror = () => {
+        log("Processor error");
+        remove(d.id);
+      };
+      for (const t of stream.getTracks()) t.onended = () => remove(d.id);
+      routeAll();
+      log("Connected");
+    } catch (e) {
+      stream.getTracks().forEach((t) => t.stop());
+      if (!channels.size) {
+        worker?.terminate();
+        void ctx?.close();
+      }
+      throw e;
+    }
+  }
+  var canvas = document.createElement("canvas");
+  canvas.width = 16;
+  canvas.height = 9;
+  var g = canvas.getContext("2d", { willReadFrequently: true });
+  setInterval(() => {
+    if (!channels.size) return;
+    for (const c of channels.values()) {
+      const { video: v, s } = c;
+      if (!v || v.readyState < 2) continue;
+      const k = s.crop / 100, w = v.videoWidth, h = v.videoHeight;
+      g.drawImage(v, k * w, k * h, w * (1 - 2 * k), h * (1 - 2 * k), 0, 0, 16, 9);
+      const pixels = g.getImageData(0, 0, 16, 9).data;
+      const curr = Float32Array.from(
+        { length: 144 },
+        (_, i) => pixels[i * 4 + 1]
+      );
+      if (c.previous) {
+        const delta = curr.map((x, i) => x - (c.older ?? c.previous)[i]), norm = Math.hypot(...delta);
+        if (norm > 35) s.lastMotion = ctx.currentTime;
+        s.motion = ctx.currentTime - (s.lastMotion ?? -5) < 2;
+        worker.postMessage({
+          id: s.id,
+          t: Math.round(ctx.currentTime * 5),
+          v: delta.map((x) => x / Math.max(60, norm))
+        });
+      }
+      c.older = c.previous;
+      c.previous = curr;
+    }
+    if (!busy && channels.size > 1 && performance.now() - last > Math.max(850, cost * 5)) {
+      busy = true;
+      last = performance.now();
+      worker.postMessage({ ref, mode, generation });
+    }
+  }, 200);
+  async function command(d) {
+    const s = channels.get(d.id)?.s;
+    if (d.cmd === "add") await add(d);
+    if (d.cmd === "sink" && channels.size && typeof d.value === "string")
+      await ctx.setSinkId(d.value);
+    if (d.cmd === "stop") for (const id of channels.keys()) remove(id);
+    if (d.cmd === "remove") remove(d.id);
+    if (d.cmd === "navigation" && s) {
+      s.title = "Tab " + d.id;
+      s.site = "";
+      reset();
+    }
+    if (d.cmd === "reset" && channels.size) reset();
+    if (d.cmd === "ref" && s) {
+      ref = d.id;
+      for (const c of channels.values()) c.s.base = c.s.trim = 0;
+      reset();
+    }
+    if (d.cmd === "mode" && channels.size && ["audio", "video", "hybrid"].includes(d.value)) {
+      mode = d.value;
+      reset();
+    }
+    if (d.cmd === "route" && ["mix", "monitor", "replace"].includes(d.value))
+      route = d.value;
+    if (d.cmd === "preset" && Array.isArray(d.values)) {
+      for (const c of channels.values()) {
+        const p = d.values.find((p2) => p2.site && p2.site === c.s.site);
+        if (!p) continue;
+        for (const k of ["volume", "pan", "trim", "auto", "mono", "mute"])
+          await command({ cmd: "set", key: k, id: c.s.id, value: p[k] });
+      }
+    }
+    if (d.cmd === "set" && s) {
+      if (d.key === "auto" && !d.value) s.trim = Math.max(0, s.trim);
+      const bounds = {
+        volume: [0, 2],
+        trim: [s.auto ? -18e4 : 0, 18e4],
+        pan: [-1, 1],
+        crop: [0, 40]
+      };
+      if (Object.hasOwn(bounds, d.key) && Number.isFinite(d.value)) {
+        const [a, b] = bounds[d.key];
+        if (d.key === "crop") reset();
+        s[d.key] = Math.min(b, Math.max(a, d.value));
+      }
+      if (["solo", "mute", "auto", "mono", "normalize"].includes(d.key))
+        s[d.key] = !!d.value;
+    }
+    if (d.cmd !== "get") routeAll();
+    return {
+      ...output(),
+      session,
+      mode,
+      route,
+      ref,
+      sources: Array.from(channels.values(), (c) => c.s),
+      events,
+      busy,
+      cost,
+      state: ctx?.state,
+      rate: ctx?.sampleRate,
+      latency: ctx?.outputLatency
+    };
+  }
+  var queue = Promise.resolve();
+  chrome.runtime.onMessage.addListener((d, s, reply) => {
+    if (d?.to !== "engine" || s.id !== chrome.runtime.id || s.url !== chrome.runtime.getURL("background.js"))
+      return;
+    queue = queue.then(() => command(d)).then(reply, (e) => reply({ error: String(e) }));
+    return true;
+  });
+})();
