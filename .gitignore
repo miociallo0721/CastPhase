@@ -4,3 +4,4 @@ scratch/
 library-files/
 *.log
 core
+artifacts/

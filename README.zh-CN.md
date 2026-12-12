@@ -2,13 +2,21 @@
 
 **Your screen. Your commentary. In sync.**
 
-[English](README.md) · 简体中文 · [下载 0.9.0 预发行版](https://github.com/miociallo0721/CastPhase/raw/main/release/CastPhase.zip) · [操作演示](assets/demo.gif)
+[English](README.md) · 简体中文 · [下载 0.9.1 预发行版](https://github.com/miociallo0721/CastPhase/raw/main/release/CastPhase.zip) · [操作演示](assets/demo.gif)
 
 在一个网站看比赛，在另一个网站听解说。CastPhase 通过两路直播共有的引擎声、观众欢呼或游戏音效估算时间差。两位解说员可以使用不同语言。
 
 扩展在 Chromium 中本地运行，无需账号或服务器，不上传媒体。[隐私政策](PRIVACY.md)
 
 ![Chromium 中混合两路本地测试直播的控制台](assets/console.png)
+
+## 外观设置
+
+弹窗和控制台底部共用两项偏好。「外观」默认跟随系统，也可固定为深色或浅色。「配色主题」可选 Signature（粉蓝双色）、Studio（温暖中性）或 Future（雾蓝与蓝绿）。点击色板或聚焦后用方向键切换，正在播放的会话会继续运行。
+
+![两路媒体连接时的六套弹窗配色](assets/collections.png)
+
+Signature 用蓝色标记参考画面，粉色标记解说。三套主题中「已锁定」均为绿色。历史图的实线表示延迟，虚线表示评分。[对比度与视觉验证](docs/APPEARANCE.md)
 
 ## 安装和配对
 

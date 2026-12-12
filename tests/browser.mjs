@@ -28,11 +28,13 @@ const commentary = speech
   : {};
 const server = createServer((req, res) => {
   if (req.url.startsWith("/voice") && speech) {
-    res.end(Buffer.from(commentary[req.url.slice(6)], "base64"));
+    res.end(
+      Buffer.from(commentary[req.url.slice(6)] ?? commentary["/b"], "base64"),
+    );
     return;
   }
   res.setHeader("Content-Type", "text/html; charset=utf-8");
-  res.end(`<title>${req.url === "/a" ? "Stadium feed · Main camera" : "Trackside · Commentary"}</title><button>Play</button><script>
+  res.end(`<title>${req.url === "/a" ? "Stadium feed · Main camera" : req.url === "/c" ? "Crowd · Alternate audio" : "Trackside · Commentary"}</title><button>Play</button><script>
 document.querySelector('button').onclick=async()=>{
 const voice=${speech}?new Int16Array(await (await fetch('/voice'+location.pathname)).arrayBuffer()):null;
 const canvas=document.createElement('canvas');canvas.width=640;canvas.height=360;canvas.style='position:fixed;inset:0;width:100%;height:100%';document.body.append(canvas)
@@ -63,6 +65,12 @@ const c = await chromium.launchPersistentContext("", {
     "--load-extension=" + path,
     "--no-sandbox",
     "--disable-dev-shm-usage",
+    ...(process.env.AUDIT
+      ? [
+          "--disable-background-timer-throttling",
+          "--disable-renderer-backgrounding",
+        ]
+      : []),
   ],
   viewport: { width: 1280, height: 800 },
 });
@@ -75,10 +83,11 @@ try {
   const panel = await c.newPage();
   panel.on("pageerror", console.log);
   await panel.goto(base + "#console");
-  await panel.evaluate(() => (localStorage.theme = "dark"));
+  if (!process.env.AUDIT)
+    await panel.evaluate(() => (localStorage.theme = "dark"));
   await panel.evaluate((v) => (localStorage.visual = v), visual);
   await panel.reload();
-  for (const name of ["a", "b"]) {
+  async function connect(name) {
     const p = await c.newPage();
     await p.goto("http://127.0.0.1:" + server.address().port + "/" + name);
     await p.click("button");
@@ -97,107 +106,116 @@ try {
     await sleep(1300);
     console.log((await panel.innerText("main")).slice(0, 400));
     key("Escape");
+    return p;
   }
-  await panel.bringToFront();
-  await panel.screenshot({ path: "assets/acquire.png" });
-  if (visual) await panel.selectOption("#mode", "video");
-  await panel
-    .getByText("Locked", { exact: true })
-    .waitFor({ timeout: 18000 })
-    .catch(async (e) => {
-      console.log(await panel.locator("#diag").textContent());
-      throw e;
-    });
-  await sleep(600);
-  await panel.screenshot({
-    path: visual ? "assets/visual.png" : "assets/console.png",
-  });
-  console.log((await panel.innerText("main")).slice(0, 600));
-  assert.equal(await panel.locator("article").count(), 2);
-
-  const diag = async () =>
-    JSON.parse(await panel.locator("#diag").textContent());
-  const locked = await diag();
-  console.log(JSON.stringify(locked));
-  assert(
-    visual
-      ? Math.abs(locked.channels[1].applied - 800) <= 200
-      : Math.abs(locked.channels[1].applied - 750) < 100,
-  );
-  assert(locked.outPeak > 0);
-  if (speech) assert.equal(locked.channels[1].audio.method, "side");
-  // Stop the host worker while the offscreen graph remains alive.
-  const client = await c.newCDPSession(panel);
-  const versions = [];
-  client.on("ServiceWorker.workerVersionUpdated", (e) =>
-    versions.push(...e.versions),
-  );
-  await client.send("ServiceWorker.enable");
-  await sleep(300);
-  const version = versions.find(
-    (x) => x.scriptURL === sw.url() && x.runningStatus === "running",
-  );
-  if (version) {
-    await client.send("ServiceWorker.stopWorker", {
-      versionId: version.versionId,
-    });
-    await sleep(1500);
-    assert((await diag()).channels[1].available > locked.channels[1].available);
-    console.log("Worker restarted");
-  }
-  if (!visual) {
-    const popupPage = await c.newPage();
-    await popupPage.setViewportSize({ width: 404, height: 600 });
-    await popupPage.goto(base);
-    await popupPage.locator("article").last().waitFor();
-    await popupPage.screenshot({ path: "assets/popup.png", fullPage: true });
-    await popupPage.selectOption("#language", "1");
-    await popupPage.getByText("控制台").waitFor();
-    await popupPage.selectOption("#language", "2");
-    await popupPage.getByText("コンソール").waitFor();
-    await popupPage.close();
+  if (process.env.AUDIT) {
+    const { audit } = await import("./appearance.mjs");
+    await audit({ c, panel, base, connect });
+  } else {
+    for (const name of ["a", "b"]) await connect(name);
     await panel.bringToFront();
+    await panel.screenshot({ path: "assets/acquire.png" });
+    if (visual) await panel.selectOption("#mode", "video");
+    await panel
+      .getByText("Locked", { exact: true })
+      .waitFor({ timeout: 18000 })
+      .catch(async (e) => {
+        console.log(await panel.locator("#diag").textContent());
+        throw e;
+      });
+    await sleep(600);
+    await panel.screenshot({
+      path: visual ? "assets/visual.png" : "assets/console.png",
+    });
+    console.log((await panel.innerText("main")).slice(0, 600));
+    assert.equal(await panel.locator("article").count(), 2);
+
+    const diag = async () =>
+      JSON.parse(await panel.locator("#diag").textContent());
+    const locked = await diag();
+    console.log(JSON.stringify(locked));
+    assert(
+      visual
+        ? Math.abs(locked.channels[1].applied - 800) <= 200
+        : Math.abs(locked.channels[1].applied - 750) < 100,
+    );
+    assert(locked.outPeak > 0);
+    if (speech) assert.equal(locked.channels[1].audio.method, "side");
+    // Stop the host worker while the offscreen graph remains alive.
+    const client = await c.newCDPSession(panel);
+    const versions = [];
+    client.on("ServiceWorker.workerVersionUpdated", (e) =>
+      versions.push(...e.versions),
+    );
+    await client.send("ServiceWorker.enable");
+    await sleep(300);
+    const version = versions.find(
+      (x) => x.scriptURL === sw.url() && x.runningStatus === "running",
+    );
+    if (version) {
+      await client.send("ServiceWorker.stopWorker", {
+        versionId: version.versionId,
+      });
+      await sleep(1500);
+      assert(
+        (await diag()).channels[1].available > locked.channels[1].available,
+      );
+      console.log("Worker restarted");
+    }
+    if (!visual) {
+      const popupPage = await c.newPage();
+      await popupPage.setViewportSize({ width: 404, height: 600 });
+      await popupPage.goto(base);
+      await popupPage.locator("article").last().waitFor();
+      await popupPage.screenshot({ path: "assets/popup.png", fullPage: true });
+      await popupPage.selectOption("#language", "1");
+      await popupPage.getByText("控制台").waitFor();
+      await popupPage.selectOption("#language", "2");
+      await popupPage.getByText("コンソール").waitFor();
+      await popupPage.close();
+      await panel.bringToFront();
+    }
+    const aux = panel.locator("article").last();
+    await aux.locator("[data-key=auto]").click();
+    await aux.locator("[data-key=trim]").fill("310");
+    await aux.locator("[data-key=trim]").press("Tab");
+    await sleep(800);
+    await panel.screenshot({ path: "assets/manual.png" });
+    assert.equal((await diag()).channels[1].applied, 310);
+    await panel.selectOption("#route", "replace");
+    await aux.locator("[data-key=mute]").click();
+    await sleep(900);
+    assert((await diag()).outPeak < 0.00001);
+    await aux.locator("[data-key=mute]").click();
+    await sleep(700);
+    assert((await diag()).outPeak > 0);
+    await panel.locator("[data-key=save]").click();
+    await panel.locator("[data-key=load]").click();
+    const tab = c.pages().find((p) => p.url().endsWith("/b"));
+    await aux.locator("[data-key=ref]").click();
+    await sleep(500);
+    assert((await aux.innerText()).includes("REFERENCE"));
+    await tab.reload();
+    await sleep(500);
+    await tab.close();
+    await sleep(900);
+    assert.equal(await panel.locator("article").count(), 1);
+    await panel.locator("[data-key=stop]").click();
+    await sleep(900);
+    assert.equal(await panel.locator("article").count(), 0);
+    assert.equal(
+      await c
+        .serviceWorkers()[0]
+        .evaluate(
+          async () =>
+            (await chrome.tabCapture.getCapturedTabs()).filter(
+              (x) => x.status === "active",
+            ).length,
+        ),
+      0,
+    );
+    console.log("PASS");
   }
-  const aux = panel.locator("article").last();
-  await aux.locator("[data-key=auto]").click();
-  await aux.locator("[data-key=trim]").fill("310");
-  await aux.locator("[data-key=trim]").press("Tab");
-  await sleep(800);
-  await panel.screenshot({ path: "assets/manual.png" });
-  assert.equal((await diag()).channels[1].applied, 310);
-  await panel.selectOption("#route", "replace");
-  await aux.locator("[data-key=mute]").click();
-  await sleep(900);
-  assert((await diag()).outPeak < 0.00001);
-  await aux.locator("[data-key=mute]").click();
-  await sleep(700);
-  assert((await diag()).outPeak > 0);
-  await panel.locator("[data-key=save]").click();
-  await panel.locator("[data-key=load]").click();
-  const tab = c.pages().find((p) => p.url().endsWith("/b"));
-  await aux.locator("[data-key=ref]").click();
-  await sleep(500);
-  assert((await aux.innerText()).includes("REFERENCE"));
-  await tab.reload();
-  await sleep(500);
-  await tab.close();
-  await sleep(900);
-  assert.equal(await panel.locator("article").count(), 1);
-  await panel.locator("[data-key=stop]").click();
-  await sleep(900);
-  assert.equal(await panel.locator("article").count(), 0);
-  assert.equal(
-    await c
-      .serviceWorkers()[0]
-      .evaluate(
-        async () =>
-          (await chrome.tabCapture.getCapturedTabs()).filter(
-            (x) => x.status === "active",
-          ).length,
-      ),
-    0,
-  );
-  console.log("PASS");
 } finally {
   await c.close();
   server.close();

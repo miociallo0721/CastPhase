@@ -1,12 +1,20 @@
+import { themeCSS } from "./design/tokens.mjs";
+import { writeFileSync } from "node:fs";
 import { build } from "esbuild";
 import { cpSync, rmSync } from "node:fs";
 import { execSync } from "node:child_process";
 rmSync("dist", { recursive: true, force: true });
 cpSync("public", "dist", { recursive: true });
+writeFileSync("dist/tokens.css", themeCSS());
 await build({
-  entryPoints: ["background", "engine", "processor", "worker", "ui"].map(
-    (n) => "src/" + n + ".ts",
-  ),
+  entryPoints: [
+    "background",
+    "engine",
+    "processor",
+    "worker",
+    "theme",
+    "ui",
+  ].map((n) => "src/" + n + ".ts"),
   bundle: true,
   outdir: "dist",
   target: "chrome116",

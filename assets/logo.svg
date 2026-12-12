@@ -1,1 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128"><rect width="128" height="128" rx="28" fill="#102021"/><path stroke="#61edbf" stroke-width="11" stroke-linecap="round" d="M20 64h10l12-35 19 70 14-46" fill="none"/><path stroke="#fff" stroke-width="11" stroke-linecap="round" d="M60 75l13-46 17 61 10-26h9" fill="none"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" fill="none">
+ <title>CastPhase</title>
+ <rect width="128" height="128" rx="30" fill="#211D26"/>
+ <g stroke-width="11" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="#96ABD9" d="M15 51h10l12-26 20 51 16-35 15 23h25"/>
+  <path stroke="#F0B8C6" d="M15 80h20l13-27 19 48 16-49 9 12h21"/>
+ </g>
+</svg>

@@ -2,13 +2,21 @@
 
 **Your screen. Your commentary. In sync.**
 
-English · [简体中文](README.zh-CN.md) · [Download 0.9.0 prerelease](https://github.com/miociallo0721/CastPhase/raw/main/release/CastPhase.zip) · [Demo](assets/demo.gif)
+English · [简体中文](README.zh-CN.md) · [Download 0.9.1 prerelease](https://github.com/miociallo0721/CastPhase/raw/main/release/CastPhase.zip) · [Demo](assets/demo.gif)
 
 Watch a race on one site and listen to commentary from another. CastPhase uses the engine sounds, crowd reactions or game effects shared by both broadcasts to estimate their timing difference. The commentators can speak different languages.
 
 CastPhase runs locally in Chromium. It requires no account or server and uploads no media. [Privacy policy](PRIVACY.md)
 
 ![CastPhase mixing two local test broadcasts in Chromium](assets/console.png)
+
+## Appearance
+
+The popup and console share two settings in the footer. **Appearance** follows your system by default, or stays light or dark. **Color collection** switches between Signature (rose and blue), Studio (warm neutrals) and Future (cool blue and teal). Use the arrow keys on a swatch to switch collections. Changes take effect immediately, including during a live mix.
+
+![Six CastPhase popup themes with two captured test sources](assets/collections.png)
+
+In Signature, blue marks the reference and pink marks commentary. The lock label stays green across collections. The history plot uses a solid line for offset and a dashed line for score. [Contrast checks and visual audit](docs/APPEARANCE.md)
 
 ## Get started
 

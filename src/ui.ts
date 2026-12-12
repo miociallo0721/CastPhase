@@ -1,4 +1,4 @@
-export {};
+import { chart } from "./charts";
 const wide = location.hash === "#console",
   main = document.querySelector("main")!;
 document.body.classList.toggle("wide", wide);
@@ -43,49 +43,32 @@ const select = (
     )
     .join("") +
   "</select>";
-const theme = localStorage.theme ?? "system";
 document.documentElement.lang = ["en", "zh", "ja"][lang];
-document.documentElement.classList.toggle(
-  "light",
-  theme === "light" ||
-    (theme === "system" && matchMedia("(prefers-color-scheme:light)").matches),
-);
+const collections = ["Signature", "Studio", "Future"]
+  .map(
+    (name) =>
+      `<label class="choice"><input type="radio" name="collection" value="${name.toLowerCase()}"><span data-preview="${name.toLowerCase()}"><i></i>${name}</span></label>`,
+  )
+  .join("");
 main.innerHTML = `<header><img src="32.png" alt=""><strong>CastPhase</strong><i></i>${wide ? "" : btn("console", "Console|控制台|コンソール")}${select("language", ["0", "1", "2"], ["EN", "中文", "日本語"], lang)}</header>
 <div role="alert" id="error"></div><div id="guide"></div>
 ${wide ? "" : `<nav>${btn("add", "Connect this tab|连接当前页|このタブを接続", "primary")}<label><input id="visual" type="checkbox" ${localStorage.visual === "true" ? "checked" : ""}>${t("Include video|包含画面|映像も取得")}</label></nav>`}
 <div id="controls"><nav>${select("mode", ["audio", "video", "hybrid"], ["Background|背景声|環境音", "Visual|画面|映像", "Hybrid|混合分析|両方"], "audio")}
 ${select("route", ["mix", "replace", "monitor"], ["Mix|混音|ミックス", "Commentary|仅解说|解説のみ", "Reference|仅参考|基準のみ"], "mix")}${btn("reset", "Reacquire|重新匹配|再検出")}<i></i>${btn("stop", "Stop all|全部停止|すべて停止", "danger")}</nav></div>
 <div id="tracks"></div>
-${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|总输出|マスター")}</b><i></i>${btn("save", "Save site mix|保存站点混音|サイト別保存")}${btn("forget", "Forget|清除|削除")}${btn("load", "Recall|载入|読込")}${"selectAudioOutput" in navigator.mediaDevices ? btn("sink", "Output device|输出设备|出力先") : ""}</div><canvas id="fft" width="600" height="120"></canvas><small id="output"></small></section><details><summary>${t("Diagnostics & events|诊断和事件|診断とイベント")}</summary><pre id="diag"></pre>${btn("export", "Export JSON|导出 JSON|JSON 保存")}</details>` : ""}
-<footer>${select("theme", ["system", "dark", "light"], ["System|跟随系统|自動", "Dark|深色|ダーク", "Light|浅色|ライト"], theme)}<i></i><span id="status"></span></footer>`;
+${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|总输出|マスター")}</b><i></i>${btn("save", "Save site mix|保存站点混音|サイト別保存")}${btn("forget", "Forget|清除|削除")}${btn("load", "Recall|载入|読込")}${"selectAudioOutput" in navigator.mediaDevices ? btn("sink", "Output device|输出设备|出力先") : ""}</div><canvas aria-label="FFT" id="fft" width="600" height="120"></canvas><small id="output"></small></section><details><summary>${t("Diagnostics & events|诊断和事件|診断とイベント")}</summary><pre id="diag"></pre>${btn("export", "Export JSON|导出 JSON|JSON 保存")}</details>` : ""}
+<footer><label>${t("Appearance|外观|外観")} ${select("theme", ["system", "dark", "light"], ["System|跟随系统|自動", "Dark|深色|ダーク", "Light|浅色|ライト"], "system")}</label><i></i><span id="status"></span>
+<fieldset><legend>${t("Color collection|配色主题|カラー")}</legend>${collections}</fieldset></footer>`;
 let sources: any[] = [];
 let previous = "?",
   report: any = {};
-function chart(c: HTMLCanvasElement, series: number[][]) {
-  const g = c.getContext("2d")!;
-  g.clearRect(0, 0, 600, 120);
-  series.forEach((data, j) => {
-    g.strokeStyle = j ? "#ecae5e" : "#29bc98";
-    g.lineWidth = 2;
-    g.beginPath();
-    const low = Math.min(0, ...data),
-      span = Math.max(0.001, Math.max(0, ...data) - low);
-    let draw = false;
-    data.forEach((x, i) => {
-      if (x == null) {
-        draw = false;
-        return;
-      }
-      const u = (i * 599) / (data.length - 1 || 1),
-        v = 110 - ((x - low) / span) * 100;
-      if (draw) g.lineTo(u, v);
-      else g.moveTo(u, v);
-      draw = true;
-    });
-    g.stroke();
-  });
-}
 function render(d: any) {
+  if (sources.length > d.sources.length) {
+    el("error").removeAttribute("data-note");
+    el("error").textContent = t(
+      "Source disconnected|媒体源已断开|接続が解除されました",
+    );
+  }
   sources = d.sources;
   const key = d.ref + ":" + d.sources.map((s: any) => s.id).join();
   const changed = previous !== key;
@@ -117,22 +100,44 @@ function render(d: any) {
   }
   for (const k of ["mode", "route"])
     if (d[k]) (el(k) as HTMLSelectElement).value = d[k];
+  let auxIndex = 0;
   for (const s of d.sources) {
     const reference = s.id === d.ref;
     if (changed) {
       const card = document.createElement("article");
       card.id = "c" + s.id;
       card.dataset.id = s.id;
-      card.innerHTML = `<div class="row"><b>${reference ? t("REFERENCE|参考画面|基準") : t("COMMENTARY|辅助解说|解説")}</b><i></i>${reference ? "" : btn("ref", "Set reference|设为参考|基準にする")}${btn("remove", "Release|断开|解除")}</div><h2></h2>
+      const index = reference ? 0 : ++auxIndex;
+      const ink = reference
+        ? "waveform-reference"
+        : index === 1
+          ? "waveform-commentary"
+          : "aux-" + (1 + ((index - 2) % 5));
+      card.style.setProperty("--source", "var(--" + ink + ")");
+      card.style.setProperty(
+        "--source-label",
+        reference
+          ? "var(--secondary-text)"
+          : index === 1
+            ? "var(--accent-text)"
+            : "var(--source)",
+      );
+      card.style.setProperty(
+        "--pattern",
+        index < 2 ? "0 0" : ["7 2", "3 2", "8 2 2 2"][(index - 2) % 3],
+      );
+      card.dataset.role = reference ? "reference" : "commentary";
+
+      card.innerHTML = `<div class="row"><b>${reference ? t("REFERENCE|参考画面|基準") : t("COMMENTARY|辅助解说|解説") + " " + String(index).padStart(2, "0")}</b><i></i>${reference ? "" : btn("ref", "Set reference|设为参考|基準にする")}${btn("remove", "Release|断开|解除")}</div><h2></h2>
  <div class="row"><output></output><i></i><strong></strong></div><p></p>
- <meter aria-label="Peak" max="1"></meter><small></small>
+ <meter aria-label="Peak" max="1"></meter><small></small><em></em>
  <div class="row"><label>${t("Gain|增益|ゲイン")} <input type="range" data-key="volume" max="2" step=".01"></label>${btn("mute", "Mute|静音|消音")}${btn("solo", "Solo|独听|ソロ")}</div>
  ${reference ? "" : `<div class="row">${btn("auto", "Auto|自动|自動")}<label><span></span> <input type="number" min="-180000" max="180000" data-key="trim"> ms</label>${btn("seek", "Rewind reference|回退参考画面|基準を戻す")}</div><aside></aside>`}
  ${
    wide
      ? `<div class="row"><label>${t("Pan|声像|パン")} <input type="range" min="-1" max="1" step=".01" data-key="pan"></label>${btn("mono", "Mono|单声道|モノ")}${btn("normalize", "Level RMS|均衡响度|音量補正")}${s.visual ? '<label>Crop % <input data-key="crop" type="number" min="0" max="40"></label>' : ""}</div>
  <canvas width="600" height="120"></canvas><small>${t("Input waveform|输入波形|入力波形")}</small>
- ${reference ? "" : '<canvas width="600" height="120"></canvas><small>' + t("Offset / score · scaled separately|偏移 / 评分 · 独立缩放|差 / スコア · 個別スケール") + "</small>"}`
+ ${reference ? "" : '<canvas width="600" height="120"></canvas><small class="legend">' + t("Offset|偏移|差") + " <span>" + t("Score|评分|スコア") + "</span> · " + t("Independent scales|独立缩放|個別スケール") + "</small>"}`
      : ""
  }`;
       card.querySelector("h2")!.textContent = s.title;
@@ -142,27 +147,28 @@ function render(d: any) {
       q = (name: string) => card.querySelector(name) as HTMLElement;
     q("h2").textContent = s.title;
     q("output").textContent = s.applied.toFixed(1) + " ms";
-    q("strong").textContent =
-      d.state !== "running"
-        ? d.state
-        : reference
-          ? t("Reference|参考|基準")
-          : s.target > s.available * 1000
-            ? t("Buffering|缓冲中|蓄積中") +
-              " " +
-              Math.ceil(s.target / 1000 - s.available) +
-              " s"
-            : !s.auto
-              ? t("Manual|手动|手動")
-              : s.conflict
-                ? t("Conflict|证据冲突|不一致")
-                : !s.stable
-                  ? t("Analyzing|分析中|解析中")
-                  : s.ms < 0
-                    ? t("Behind|解说落后|遅延")
-                    : Math.abs(s.target - s.applied) > 1
-                      ? t("Correcting|校正中|調整中")
-                      : t("Locked|已锁定|同期中");
+    const status = q("strong");
+    const setStatus = (tone: string, label: string) => {
+      status.dataset.tone = tone;
+      status.textContent = label;
+    };
+    if (d.state !== "running") setStatus("error", d.state);
+    else if (reference) setStatus("reference", t("Reference|参考|基準"));
+    else if (s.target > s.available * 1000)
+      setStatus(
+        "warning",
+        t("Buffering|缓冲中|蓄積中") +
+          " " +
+          Math.ceil(s.target / 1000 - s.available) +
+          " s",
+      );
+    else if (!s.auto) setStatus("neutral", t("Manual|手动|手動"));
+    else if (s.conflict) setStatus("warning", t("Conflict|证据冲突|不一致"));
+    else if (!s.stable) setStatus("analysis", t("Analyzing|分析中|解析中"));
+    else if (s.ms < 0) setStatus("warning", t("Behind|解说落后|遅延"));
+    else if (Math.abs(s.target - s.applied) > 1)
+      setStatus("warning", t("Correcting|校正中|調整中"));
+    else setStatus("success", t("Locked|已锁定|同期中"));
     q("p").textContent =
       t("Buffer|缓冲|バッファ") +
       " " +
@@ -172,7 +178,16 @@ function render(d: any) {
       " " +
       Math.round(s.target) +
       " ms";
-    (q("meter") as HTMLMeterElement).value = s.peak ?? 0;
+    const meter = q("meter") as HTMLMeterElement;
+    meter.value = s.peak ?? 0;
+    meter.dataset.level =
+      s.peak >= 1 ? "clip" : s.peak >= 0.8 ? "warning" : "normal";
+    q("em").textContent =
+      s.peak >= 1
+        ? t("Clip|削波|クリップ")
+        : s.peak >= 0.8
+          ? t("High|偏高|高レベル")
+          : "";
     q("small").textContent =
       "RMS " +
       (20 * Math.log10(s.rms || 0)).toFixed(1) +
@@ -182,7 +197,7 @@ function render(d: any) {
     if (!reference) {
       const trim = q("[data-key=trim]") as HTMLInputElement;
       trim.min = s.auto ? "-180000" : "0";
-      q("span").textContent = t(
+      q("label span").textContent = t(
         s.auto ? "Trim|微调|微調整" : "Delay|延迟|遅延",
       );
       q("[data-key=seek]").hidden = !(s.stable && s.ms < 0);
@@ -217,6 +232,9 @@ function render(d: any) {
       q("[data-key=" + k + "]")?.setAttribute("aria-pressed", String(!!s[k]));
     if (wide) {
       const charts = card.querySelectorAll("canvas");
+      charts.forEach((c) =>
+        c.setAttribute("aria-label", c.nextElementSibling!.textContent!),
+      );
       chart(charts[0], [s.wave ?? []]);
       if (charts[1])
         chart(
@@ -262,9 +280,17 @@ async function call(cmd: string, extra = {}) {
       ...extra,
     });
     if (data?.error || !data) throw Error(data?.error ?? "No response");
+    if (cmd === "stop" || cmd === "remove") sources = [];
     render(data);
   } catch (e) {
-    el("error").textContent = String(e);
+    el("error").removeAttribute("data-note");
+    const reason = String(e).replace(/^(Error: )+/, "");
+    el("error").textContent =
+      reason === "Open CastPhase on a media tab"
+        ? t(
+            "Open CastPhase on the tab playing your media.|请在正在播放媒体的标签页打开 CastPhase。|再生中のタブで CastPhase を開いてください。",
+          )
+        : reason;
   }
 }
 main.onclick = (e) => {
@@ -273,8 +299,10 @@ main.onclick = (e) => {
   const k = x.dataset.key!,
     id = Number(x.closest("article")?.dataset.id);
   el("error").textContent = "";
+  el("error").removeAttribute("data-note");
   if (k === "forget") {
     localStorage.removeItem("mix");
+    el("error").dataset.note = "true";
     el("error").textContent = t("Cleared|已清除|削除しました");
     return;
   }
@@ -290,6 +318,7 @@ main.onclick = (e) => {
         mute,
       })),
     );
+    el("error").dataset.note = "true";
     el("error").textContent = t("Saved locally|已本地保存|保存しました");
     return;
   }
@@ -328,8 +357,9 @@ main.onclick = (e) => {
 };
 main.onchange = (e) => {
   const x = e.target as HTMLInputElement;
-  if (x.id === "language" || x.id === "theme") {
-    localStorage[x.id === "language" ? "lang" : "theme"] = x.value;
+  if (x.id === "theme" || x.name === "collection") return;
+  if (x.id === "language") {
+    localStorage.lang = x.value;
     location.reload();
   } else if (x.id === "visual") localStorage.visual = x.checked;
   else if (x.id) void call(x.id, { value: x.value });

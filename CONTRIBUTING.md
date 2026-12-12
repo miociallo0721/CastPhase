@@ -7,3 +7,9 @@ On Linux install Chromium via npx playwright install --with-deps chromium. Insta
 Use small PRs with a deterministic regression and signed ground truth. Run npm audit and review package-lock license changes. Playwright can regenerate icons and promotions with node assets/icons.mjs and node assets/promo.mjs. The CI workflow prepares a draft GitHub Release on version tags. No store publication is configured.
 
 For background regression testing run npm run background. The default bilingual fixture shares only the bed. CONTROL=1 shares the voice and changes the bed. DUEL=1 places the same voice at a competing offset. DRY=1 removes the bed. SPEECH=1 npm run browser adds independent centered English and French TTS to a shared stereo bed and checks that the side path actually won. Avoid running CPU-intensive encoders during browser timing measurements.
+
+## Appearance regression
+
+Run npm run colors to check the design tokens and regenerate docs/contrast.csv. Build before testing. Run SPEECH=1 xvfb-run -a -s '-screen 0 1500x1000x24' npm run appearance with the same Linux dependencies as the browser and speech suites. The default output is artifacts/appearance. AUDIT_DIR overrides it. The headed browser starts in a temporary profile, captures local tabs using the actual toolbar shortcut and saves both extension views. Do not interact with the test display during capture. A lock timeout fails the test.
+
+Modify design/tokens.mjs to change palette roles. The build emits literal sRGB values in dist/tokens.css. Culori runs only in Node. Keep the brand SVG fixed across collections. Rebuild icons with node assets/icons.mjs before building the package. Regenerate the promotional assets with node assets/promo.mjs after capturing the new console.

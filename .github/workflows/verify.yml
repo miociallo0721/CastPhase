@@ -14,7 +14,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run lint && npm test && npm run build
+      - run: npm run lint && npm run colors && npm test && npm run build
       - run: sudo apt-get update && sudo apt-get install -y xdotool imagemagick ffmpeg espeak-ng xvfb
       - run: npx playwright install --with-deps chromium
       - run: npm run background && SPEECH=1 xvfb-run -a -s '-screen 0 1500x1000x24' npm run browser
@@ -32,6 +32,6 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: CastPhase
-      - run: gh release create "$GITHUB_REF_NAME" CastPhase.zip --repo "$GITHUB_REPOSITORY" --draft --generate-notes
+      - run: gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" || gh release create "$GITHUB_REF_NAME" CastPhase.zip --repo "$GITHUB_REPOSITORY" --draft --generate-notes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
