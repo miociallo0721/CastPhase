@@ -1,3 +1,4 @@
+import { controlPlayer } from "./native";
 const url = chrome.runtime.getURL;
 const send = (d: object) => chrome.runtime.sendMessage({ ...d, to: "engine" });
 let starting: Promise<void> | undefined;
@@ -38,34 +39,43 @@ async function run(d: any) {
     });
   }
   if (!exists) return { sources: [] };
-  if (d.cmd === "seek") {
-    const state = await send({ cmd: "get" });
-    const item = state.sources.find((s: any) => s.id === d.id);
-    if (!item?.stable || item.ms >= 0) throw Error("No confirmed lag");
-    const [result] = await chrome.scripting.executeScript({
-      target: { tabId: state.ref },
-      func: (seconds: number) => {
-        const el = Array.from(document.querySelectorAll("video,audio")).find(
-          (e) => !(e as HTMLMediaElement).paused,
-        ) as HTMLMediaElement;
-        if (el)
-          for (let i = 0; i < el.seekable.length; i++) {
-            const t = el.currentTime - seconds;
-            if (t >= el.seekable.start(i) && t <= el.seekable.end(i)) {
-              el.currentTime = t;
-              return true;
-            }
-          }
-        return false;
-      },
-      args: [-item.ms / 1000],
-    });
-    if (!result.result) throw Error("DVR unavailable");
-    return send({ cmd: "reset" });
+  if (d.cmd === "viewer") {
+    const state = await send(d);
+    if (!state.error)
+      try {
+        await chrome.windows.create({
+          url: url("viewer.html#" + state.session),
+          type: "popup",
+          width: 1000,
+          height: 640,
+        });
+      } catch (e) {
+        await send({ cmd: "endViewer" });
+        throw e;
+      }
+    return state;
   }
   return send(d);
 }
 chrome.runtime.onMessage.addListener((d, s, reply) => {
+  if (
+    d?.to === "player" &&
+    s.id === chrome.runtime.id &&
+    s.url === url("engine.html") &&
+    Number.isInteger(d.tab)
+  ) {
+    chrome.scripting
+      .executeScript({
+        target: { tabId: d.tab },
+        func: controlPlayer,
+        args: [d.action, d.key, d.seconds],
+      })
+      .then(
+        (results) => reply(results[0]?.result ?? { phase: "missing" }),
+        () => reply({ phase: "permission" }),
+      );
+    return true;
+  }
   if (
     s.id !== chrome.runtime.id ||
     !s.url?.startsWith(url("index.html")) ||

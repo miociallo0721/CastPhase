@@ -17,6 +17,204 @@
     }
   };
 
+  // src/compact.ts
+  function icon(path) {
+    return '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + path + '"/></svg>';
+  }
+  function compact(t, call) {
+    const header = document.querySelector("header"), add = document.querySelector("[data-key=add]").parentElement;
+    const consoleButton = header.querySelector("button"), language = el("language");
+    header.insertAdjacentHTML(
+      "beforeend",
+      `<button id="prefsButton" aria-expanded="false" aria-controls="prefs" aria-label="${t("Settings|\u8BBE\u7F6E|\u8A2D\u5B9A")}">${settings}</button>`
+    );
+    header.insertAdjacentHTML(
+      "afterend",
+      '<section hidden id="prefs"><div class="row"></div></section>'
+    );
+    el("prefs").firstElementChild.append(consoleButton, language);
+    el("prefs").append(document.querySelector("footer"));
+    function toggle(button, panel) {
+      el(button).onclick = () => {
+        el(panel).hidden = !el(panel).hidden;
+        el(button).setAttribute("aria-expanded", String(!el(panel).hidden));
+      };
+    }
+    toggle("prefsButton", "prefs");
+    add.insertAdjacentHTML(
+      "afterend",
+      `<details id="optional"><summary>${t("Picture options|\u753B\u9762\u9009\u9879|\u6620\u50CF\u30AA\u30D7\u30B7\u30E7\u30F3")}</summary><label><input type="checkbox" id="control">${t("Allow rewind, pause or slowdown this session|\u672C\u6B21\u5141\u8BB8\u81EA\u52A8\u56DE\u9000\u3001\u6682\u505C\u6216\u51CF\u901F|\u4ECA\u56DE\u306F\u5DFB\u304D\u623B\u3057\u30FB\u4E00\u6642\u505C\u6B62\u30FB\u6E1B\u901F\u3092\u8A31\u53EF")}</label><label><input type="checkbox" id="hd">${t("Capture video for delayed playback (up to 720p)|\u6355\u83B7\u753B\u9762\u4F9B\u5EF6\u8FDF\u7A97\u53E3\u4F7F\u7528\uFF08\u6700\u9AD8 720p\uFF09|\u9045\u5EF6\u8868\u793A\u7528\u306B\u6620\u50CF\u3092\u53D6\u5F97\uFF08\u6700\u5927 720p\uFF09")}</label></details>
+ <div id="quick" hidden>
+ <div class="row"><strong id="health" role="status"></strong><i></i><button id="expand" aria-controls="syncDetails" aria-expanded="false">${t("Sync details|\u540C\u6B65\u8BE6\u60C5|\u540C\u671F\u306E\u8A73\u7D30")}${icon("M6 9l6 6 6-6")}</button></div>
+ <section id="pair"><div>${screen}<div><small>${t("Picture|\u753B\u9762|\u6620\u50CF")}</small><div id="picture"></div></div></div>
+ <button id="swap" aria-label="${t("Swap sources|\u4EA4\u6362\u6765\u6E90|\u5165\u308C\u66FF\u3048")}">${swap}</button>
+ <div>${phones}<div><small id="count"></small><div id="voice"></div></div></div></section>
+ <div id="routes">${["Commentary|\u4EC5\u89E3\u8BF4|\u89E3\u8AAC", "Mix|\u6DF7\u5408|\u30DF\u30C3\u30AF\u30B9", "Original|\u539F\u58F0|\u539F\u97F3"].map((s, i) => '<button data-route="' + ["replace", "mix", "monitor"][i] + '">' + t(s) + "</button>").join("")}</div>
+ <label id="level">${speaker}<input type="range" id="master" min="0" max="100" aria-label="${t("Output volume|\u8F93\u51FA\u97F3\u91CF|\u51FA\u529B\u97F3\u91CF")}"><span id="percent"></span></label>
+ <div id="actions"><button data-key="reset">${refresh}${t("Resync|\u91CD\u65B0\u540C\u6B65|\u518D\u540C\u671F")}</button><button class="danger" data-key="stop">${icon("M6 6h12v12H6z")}${t("Stop|\u505C\u6B62|\u505C\u6B62")}</button></div></div>
+ <div id="syncDetails" hidden></div>`
+    );
+    toggle("expand", "syncDetails");
+    el("syncDetails").append(el("controls"), el("tracks"));
+    const slider = el("master");
+    slider.oninput = () => {
+      el("percent").textContent = slider.value + "%";
+      void call("master", { value: slider.valueAsNumber / 100 });
+    };
+    const routes = el("routes").querySelectorAll("button");
+    routes.forEach(
+      (b) => b.onclick = () => void call("route", { value: b.dataset.route })
+    );
+    let paired = false;
+    return (d) => {
+      const aux = d.sources.filter((s) => s.id !== d.ref);
+      if (paired !== !!aux.length) {
+        paired = !!aux.length;
+        if (paired) el("syncDetails").prepend(add);
+        else el("optional").before(add);
+        el("syncDetails").hidden = paired;
+        el("expand").setAttribute("aria-expanded", "false");
+      }
+      if (!paired) el("syncDetails").hidden = false;
+      el("quick").hidden = !paired;
+      el("optional").hidden = !!d.ref;
+      if (d.ref)
+        for (const id of ["control", "hd"])
+          el(id).checked = false;
+      if (!paired) return;
+      const ref = d.sources.find((s) => s.id === d.ref);
+      el("picture").textContent = ref.title || ref.site;
+      el("voice").textContent = aux.map((s) => s.title || s.site).join(" \xB7 ");
+      el("count").textContent = t("Commentary|\u89E3\u8BF4|\u89E3\u8AAC") + (aux.length > 1 ? " \xD7 " + aux.length : "");
+      el("swap").hidden = aux.length > 1;
+      el("swap").onclick = () => void call("ref", { id: aux[0].id });
+      const states = aux.map((s) => el("c" + s.id).querySelector("strong"));
+      const status = states.find((x) => x.dataset.tone !== "success") ?? states[0];
+      const tone = status.dataset.tone;
+      el("health").dataset.tone = tone;
+      const msg = tone === "success" ? "\u2713  " + t("In sync|\u5DF2\u540C\u6B65|\u540C\u671F\u6E08\u307F") : status.textContent;
+      if (el("health").textContent !== msg) el("health").textContent = msg;
+      routes.forEach(
+        (b) => b.setAttribute("aria-pressed", String(b.dataset.route === d.route))
+      );
+      if (document.activeElement !== slider)
+        slider.value = String(Math.round(100 * d.masterVolume));
+      el("percent").textContent = slider.value + "%";
+    };
+  }
+  function recovery(t, call) {
+    el("guide").insertAdjacentHTML(
+      "afterend",
+      `<section hidden id="recovery"><strong role="status"></strong><aside></aside><div class="row"></div></section>`
+    );
+    const box = el("recovery");
+    const labels = {
+      auto: "Align once|\u5BF9\u9F50\u4E00\u6B21|\u4E00\u5EA6\u8ABF\u6574",
+      probe: "Check player|\u68C0\u6D4B\u64AD\u653E\u5668|\u78BA\u8A8D",
+      pause: "Pause & resume|\u6682\u505C\u540E\u7EED\u64AD|\u4E00\u6642\u505C\u6B62\u30FB\u518D\u958B",
+      slow: "Slow down|\u51CF\u901F|\u6E1B\u901F",
+      viewer: "Delayed window|\u5EF6\u8FDF\u7A97\u53E3|\u9045\u5EF6\u8868\u793A",
+      endViewer: "Stop window|\u505C\u6B62\u5EF6\u8FDF\u7A97\u53E3|\u8868\u793A\u7D42\u4E86",
+      control: "Auto this session|\u672C\u6B21\u81EA\u52A8\u8C03\u6574|\u4ECA\u56DE\u306F\u81EA\u52D5",
+      cancel: "Stop adjustment|\u505C\u6B62\u8C03\u6574|\u8ABF\u6574\u3092\u505C\u6B62"
+    };
+    const buttons = Object.keys(labels).map((k) => {
+      const button = document.createElement("button");
+      button.dataset.action = k;
+      button.textContent = t(labels[k]);
+      if (k === "auto") button.className = "primary";
+      box.lastElementChild.append(button);
+      return button;
+    });
+    return (d) => {
+      const ref = d.sources.find((s) => s.id === d.ref);
+      const aux = d.sources.filter((s) => s.id !== d.ref);
+      const late = aux.find(
+        (s) => s.stable && s.ms < -80 && s.auto && !s.conflict
+      );
+      const c = d.correction ?? { phase: "idle" }, v = d.viewer;
+      const busy = ["checking", "pause", "slow", "seek", "verify"].includes(
+        c.phase
+      );
+      const enabled = d.policy === "auto";
+      box.hidden = !ref || !(late || busy || enabled || v || d.videoError || !["idle", "done", "ready"].includes(c.phase));
+      if (box.hidden) return;
+      const show = /* @__PURE__ */ new Set();
+      if (v) show.add("endViewer");
+      else if (enabled || busy || c.phase !== "idle") show.add("cancel");
+      else if (d.videoError) show.add("endViewer");
+      if (late && !busy && !v) {
+        show.add("auto");
+        show.add("pause");
+        show.add("probe");
+        if (late.ms >= -1e3) show.add("slow");
+        if (!enabled && aux.length === 1) show.add("control");
+        if (ref.hd && ref.signal === "visible") show.add("viewer");
+      }
+      for (const button of buttons) {
+        const k = button.dataset.action;
+        button.hidden = !show.has(k);
+        if (k === "cancel" || k === "endViewer")
+          button.textContent = t(
+            (k === "cancel" ? busy || enabled : v) ? labels[k] : "Dismiss|\u5173\u95ED\u63D0\u793A|\u9589\u3058\u308B"
+          );
+        button.onclick = () => void call(k === "cancel" ? "control" : k, {
+          id: late?.id,
+          value: k === "control"
+        });
+      }
+      const remaining = Math.ceil((c.until - Date.now()) / 1e3);
+      box.querySelector("strong").textContent = v ? (v.playing ? t("Delayed window|\u5EF6\u8FDF\u7A97\u53E3|\u9045\u5EF6\u8868\u793A") : t("Buffering|\u7F13\u51B2\u4E2D|\u84C4\u7A4D\u4E2D")) + " \xB7 " + ((v.playing ? v.delay : v.delay - v.queued) / 1e3).toFixed(2) + " s" : busy ? t(phases[c.phase]) + (remaining > 0 ? " \xB7 " + remaining + " s" : "") : late ? t("Picture ahead|\u753B\u9762\u8D85\u524D|\u6620\u50CF\u304C\u5148\u884C") + " " + (-late.ms / 1e3).toFixed(2) + " s" + (aux.length > 1 ? " \xB7 " + late.title : "") : enabled ? t("Auto picture control on|\u753B\u9762\u81EA\u52A8\u8C03\u6574\u5DF2\u5F00\u542F|\u6620\u50CF\u306E\u81EA\u52D5\u8ABF\u6574\u30AA\u30F3") : t("Picture control|\u753B\u9762\u63A7\u5236|\u6620\u50CF\u306E\u8ABF\u6574");
+      box.querySelector("aside").textContent = [
+        !busy && phases[c.phase] ? t(phases[c.phase]) : "",
+        c.rewind != null ? "DVR " + c.rewind.toFixed(1) + " s" : "",
+        c.encrypted ? "EME" : "",
+        d.videoError || ref.signal === "black" ? t("Video unavailable or protected|\u753B\u9762\u4E0D\u53EF\u7528\u6216\u53D7\u4FDD\u62A4|\u6620\u50CF\u53D6\u5F97\u4E0D\u53EF") + (d.videoError ? " \xB7 " + d.videoError : "") : late && !busy && !ref.hd && !["idle", "ready", "done"].includes(c.phase) ? t(
+          "For a delayed window, reconnect with video delay enabled.|\u5982\u9700\u5EF6\u8FDF\u7A97\u53E3\uFF0C\u8BF7\u91CD\u65B0\u8FDE\u63A5\u65F6\u5728\u753B\u9762\u9009\u9879\u4E2D\u5F00\u542F\u3002|\u9045\u5EF6\u8868\u793A\u306F\u518D\u63A5\u7D9A\u6642\u306B\u6709\u52B9\u5316\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
+        ) : ""
+      ].filter(Boolean).join(" \xB7 ");
+    };
+  }
+  var el, settings, screen, phones, swap, refresh, speaker, phases;
+  var init_compact = __esm({
+    "src/compact.ts"() {
+      "use strict";
+      el = (id) => document.getElementById(id);
+      settings = icon(
+        "M4 7h9m4 0h3M4 17h3m4 0h9M17 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M11 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0"
+      );
+      screen = icon(
+        "M5 4h14q2 0 2 2v9q0 2-2 2H5q-2 0-2-2V6q0-2 2-2M8 21h8M12 17v4"
+      );
+      phones = icon(
+        "M3 17v-5a9 9 0 0 1 18 0v5M3 13h4v7H5q-2 0-2-2zM21 13h-4v7h2q2 0 2-2z"
+      );
+      swap = icon("M4 9l4-4 4 4M8 5v14M12 15l4 4 4-4M16 19V5");
+      refresh = icon("M20 10a8.2 8.2 0 1 0-1 7M20 5v5h-5");
+      speaker = icon("M3 9h4l5-4v14l-5-4H3zM16 9q3 3 0 6M19 6q6 6 0 12");
+      phases = {
+        checking: "Checking player|\u68C0\u67E5\u64AD\u653E\u5668|\u78BA\u8A8D\u4E2D",
+        ready: "Player available|\u53EF\u63A7\u5236\u64AD\u653E\u5668|\u64CD\u4F5C\u53EF\u80FD",
+        pause: "Picture paused|\u753B\u9762\u5DF2\u6682\u505C|\u4E00\u6642\u505C\u6B62\u4E2D",
+        slow: "Slowing picture|\u753B\u9762\u51CF\u901F\u4E2D|\u6E1B\u901F\u4E2D",
+        seek: "Rewinding|\u6B63\u5728\u56DE\u9000|\u5DFB\u304D\u623B\u3057\u4E2D",
+        verify: "Checking playback|\u68C0\u67E5\u64AD\u653E\u8FDB\u5EA6|\u518D\u751F\u3092\u78BA\u8A8D\u4E2D",
+        done: "Remeasuring|\u91CD\u65B0\u5339\u914D\u4E2D|\u518D\u7167\u5408\u4E2D",
+        caught: "Player returned to live|\u64AD\u653E\u5668\u8FFD\u56DE\u4E86\u76F4\u64AD|\u30E9\u30A4\u30D6\u306B\u5FA9\u5E30",
+        interrupted: "Playback changed|\u64AD\u653E\u5DF2\u88AB\u6253\u65AD|\u518D\u751F\u304C\u5909\u5316\u3057\u307E\u3057\u305F",
+        missing: "No active player found|\u672A\u627E\u5230\u53EF\u63A7\u7684\u64AD\u653E\u5668|\u518D\u751F\u5BFE\u8C61\u306A\u3057",
+        ambiguous: "Multiple players|\u68C0\u6D4B\u5230\u591A\u4E2A\u64AD\u653E\u5668|\u8907\u6570\u306E\u30D7\u30EC\u30FC\u30E4\u30FC",
+        permission: "Reopen on the picture tab|\u8BF7\u5728\u753B\u9762\u9875\u91CD\u65B0\u6253\u5F00\u6269\u5C55|\u6620\u50CF\u30BF\u30D6\u3067\u958B\u304D\u76F4\u3057\u3066\u304F\u3060\u3055\u3044",
+        noDvr: "Outside rewind range|\u8D85\u51FA\u56DE\u770B\u8303\u56F4|\u7BC4\u56F2\u5916",
+        noRate: "Slowdown unavailable|\u65E0\u6CD5\u51CF\u901F|\u6E1B\u901F\u4E0D\u53EF",
+        resume: "Resume playback manually|\u8BF7\u624B\u52A8\u7EE7\u7EED\u64AD\u653E|\u624B\u52D5\u3067\u518D\u751F",
+        busy: "Player busy|\u64AD\u653E\u5668\u5FD9|\u51E6\u7406\u4E2D",
+        lost: "Player disconnected|\u64AD\u653E\u5668\u5DF2\u65AD\u5F00|\u5207\u65AD",
+        unavailable: "Player unavailable|\u65E0\u6CD5\u63A7\u5236\u64AD\u653E\u5668|\u64CD\u4F5C\u4E0D\u53EF"
+      };
+    }
+  });
+
   // src/alignment.ts
   function parseTime(text, current) {
     const match = /^([+-]?)(\d+(?:[.,]\d+)?|[.,]\d+)\s*(ms|s)?$/i.exec(
@@ -207,6 +405,7 @@
   // src/ui.ts
   var require_ui = __commonJS({
     "src/ui.ts"() {
+      init_compact();
       init_alignment();
       init_charts();
       var timelines = /* @__PURE__ */ new WeakMap();
@@ -215,7 +414,7 @@
       document.body.classList.toggle("wide", wide);
       var lang = localStorage.lang ?? (navigator.language.startsWith("zh") ? "1" : navigator.language.startsWith("ja") ? "2" : "0");
       var t = (s) => s.split("|")[lang] ?? s.split("|")[0];
-      var el = (id) => document.getElementById(id);
+      var el2 = (id) => document.getElementById(id);
       var btn = (key, label, cls = "") => '<button class="' + cls + '" data-key="' + key + '">' + t(label) + "</button>";
       var select = (id, values, labels, value) => '<select aria-label="' + id + '" id="' + id + '">' + values.map(
         (v, i) => '<option value="' + v + '" ' + (v === value ? "selected" : "") + ">" + t(labels[i]) + "</option>"
@@ -233,13 +432,15 @@ ${select("route", ["mix", "replace", "monitor"], ["Mix|\u6DF7\u97F3|\u30DF\u30C3
 ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\u51FA|\u30DE\u30B9\u30BF\u30FC")}</b><i></i>${btn("save", "Save site mix|\u4FDD\u5B58\u7AD9\u70B9\u6DF7\u97F3|\u30B5\u30A4\u30C8\u5225\u4FDD\u5B58")}${btn("forget", "Forget|\u6E05\u9664|\u524A\u9664")}${btn("load", "Recall|\u8F7D\u5165|\u8AAD\u8FBC")}${"selectAudioOutput" in navigator.mediaDevices ? btn("sink", "Output device|\u8F93\u51FA\u8BBE\u5907|\u51FA\u529B\u5148") : ""}</div><canvas aria-label="FFT" id="fft" width="600" height="120"></canvas><small id="output"></small></section><details><summary>${t("Diagnostics & events|\u8BCA\u65AD\u548C\u4E8B\u4EF6|\u8A3A\u65AD\u3068\u30A4\u30D9\u30F3\u30C8")}</summary><pre id="diag"></pre>${btn("export", "Export JSON|\u5BFC\u51FA JSON|JSON \u4FDD\u5B58")}</details>` : ""}
 <footer><label>${t("Appearance|\u5916\u89C2|\u5916\u89B3")} ${select("theme", ["system", "dark", "light"], ["System|\u8DDF\u968F\u7CFB\u7EDF|\u81EA\u52D5", "Dark|\u6DF1\u8272|\u30C0\u30FC\u30AF", "Light|\u6D45\u8272|\u30E9\u30A4\u30C8"], "system")}</label><i></i><span id="status"></span>
 <fieldset><legend>${t("Color collection|\u914D\u8272\u4E3B\u9898|\u30AB\u30E9\u30FC")}</legend>${collections}</fieldset></footer>`;
+      var quick = wide ? null : compact(t, call);
+      var recover = recovery(t, call);
       var sources = [];
       var previous = "?";
       var report = {};
       function render(d) {
         if (sources.length > d.sources.length) {
-          el("error").removeAttribute("data-note");
-          el("error").textContent = t(
+          el2("error").removeAttribute("data-note");
+          el2("error").textContent = t(
             "Source disconnected|\u5A92\u4F53\u6E90\u5DF2\u65AD\u5F00|\u63A5\u7D9A\u304C\u89E3\u9664\u3055\u308C\u307E\u3057\u305F"
           );
         }
@@ -247,8 +448,8 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
         const key = d.ref + ":" + d.sources.map((s) => s.id).join();
         const changed = previous !== key;
         previous = key;
-        el("controls").hidden = !d.ref;
-        el("route").disabled = sources.length < 2;
+        el2("controls").hidden = !d.ref;
+        el2("route").disabled = sources.length < 2;
         const add = main.querySelector("[data-key=add]");
         if (add && !add.disabled) {
           add.textContent = t(
@@ -257,17 +458,17 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
           add.classList.toggle("primary", sources.length < 2);
         }
         main.classList.toggle("paired", sources.length > 1);
-        el("status").textContent = d.ref ? d.state + " \xB7 " + d.rate + " Hz" : t("Idle \xB7 local only|\u7A7A\u95F2 \xB7 \u4EC5\u672C\u5730|\u5F85\u6A5F\u4E2D \xB7 \u30ED\u30FC\u30AB\u30EB");
+        el2("status").textContent = d.ref ? d.state + " \xB7 " + d.rate + " Hz" : t("Idle \xB7 local only|\u7A7A\u95F2 \xB7 \u4EC5\u672C\u5730|\u5F85\u6A5F\u4E2D \xB7 \u30ED\u30FC\u30AB\u30EB");
         if (changed) {
-          el("guide").innerHTML = d.sources.length >= 2 ? "" : "<section><b>" + (d.ref ? "02 / 03" : "01 / 03") + "</b><h2>" + t(
+          el2("guide").innerHTML = d.sources.length >= 2 ? "" : "<section><b>" + (d.ref ? "02 / 02" : "01 / 02") + "</b><h2>" + t(
             d.ref ? "Add commentary|\u6DFB\u52A0\u89E3\u8BF4|\u89E3\u8AAC\u3092\u8FFD\u52A0" : "Choose your picture|\u9009\u62E9\u53C2\u8003\u753B\u9762|\u57FA\u6E96\u6620\u50CF\u3092\u9078\u629E"
           ) + "</h2>" + t(
             d.ref ? "Open CastPhase in the commentary tab. Keep both players unmuted.|\u5728\u89E3\u8BF4\u9875\u6253\u5F00 CastPhase\uFF0C\u4E24\u4E2A\u64AD\u653E\u5668\u90FD\u4FDD\u6301\u6709\u58F0\u3002|\u89E3\u8AAC\u306E\u30BF\u30D6\u3067\u958B\u304D\u3001\u4E21\u65B9\u306E\u97F3\u58F0\u3092\u30AA\u30F3\u306B\u3057\u3066\u304F\u3060\u3055\u3044\u3002" : "Play the video with sound. Open CastPhase there with Alt+Shift+U.|\u64AD\u653E\u5E26\u58F0\u97F3\u7684\u89C6\u9891\uFF0C\u5728\u8BE5\u9875\u6309 Alt+Shift+U\u3002|\u52D5\u753B\u3092\u97F3\u58F0\u4ED8\u304D\u3067\u518D\u751F\u3057\u3001Alt+Shift+U \u3067\u958B\u304D\u307E\u3059\u3002"
           ) + "</section>";
-          el("tracks").replaceChildren();
+          el2("tracks").replaceChildren();
         }
         for (const k of ["mode", "route"])
-          if (d[k]) el(k).value = d[k];
+          if (d[k]) el2(k).value = d[k];
         let auxIndex = 0;
         for (const s of d.sources) {
           const reference = s.id === d.ref;
@@ -296,7 +497,7 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
  <canvas width="600" height="120"></canvas><small>${t("Input waveform|\u8F93\u5165\u6CE2\u5F62|\u5165\u529B\u6CE2\u5F62")}</small>
  ${reference ? "" : '<canvas width="600" height="120"></canvas><small class="legend">' + t("Offset|\u504F\u79FB|\u5DEE") + " <span>" + t("Score|\u8BC4\u5206|\u30B9\u30B3\u30A2") + "</span> \xB7 " + t("Independent scales|\u72EC\u7ACB\u7F29\u653E|\u500B\u5225\u30B9\u30B1\u30FC\u30EB") + "</small>"}` : ""}`;
             card2.querySelector("h2").textContent = s.title;
-            el("tracks").append(card2);
+            el2("tracks").append(card2);
             if (!reference && !wide)
               timelines.set(
                 card2,
@@ -307,7 +508,7 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
                 )
               );
           }
-          const card = el("c" + s.id), q = (name) => card.querySelector(name);
+          const card = el2("c" + s.id), q = (name) => card.querySelector(name);
           q("h2").textContent = s.title;
           q("output").textContent = s.applied.toFixed(1) + " ms";
           const status = q("strong");
@@ -325,7 +526,16 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
           else if (!s.auto) setStatus("neutral", t("Manual|\u624B\u52A8|\u624B\u52D5"));
           else if (s.conflict) setStatus("warning", t("Conflict|\u8BC1\u636E\u51B2\u7A81|\u4E0D\u4E00\u81F4"));
           else if (!s.stable) setStatus("analysis", t("Analyzing|\u5206\u6790\u4E2D|\u89E3\u6790\u4E2D"));
-          else if (s.ms < 0) setStatus("warning", t("Behind|\u89E3\u8BF4\u843D\u540E|\u9045\u5EF6"));
+          else if (["checking", "seek", "pause", "slow", "verify"].includes(
+            d.correction?.phase
+          ))
+            setStatus("warning", t("Correcting|\u6821\u6B63\u4E2D|\u8ABF\u6574\u4E2D"));
+          else if (d.viewer && !d.viewer.playing)
+            setStatus("warning", t("Buffering|\u7F13\u51B2\u4E2D|\u84C4\u7A4D\u4E2D"));
+          else if (s.ms + (d.viewer?.delay ?? 0) < -80)
+            setStatus("warning", t("Behind|\u89E3\u8BF4\u843D\u540E|\u9045\u5EF6"));
+          else if (s.ms + (d.viewer?.delay ?? 0) > 18e4)
+            setStatus("warning", t("Delay limit|\u8D85\u51FA\u5EF6\u8FDF\u8303\u56F4|\u9045\u5EF6\u4E0A\u9650"));
           else if (Math.abs(s.target - s.applied) > 1)
             setStatus("warning", t("Correcting|\u6821\u6B63\u4E2D|\u8ABF\u6574\u4E2D"));
           else setStatus("success", t("Locked|\u5DF2\u9501\u5B9A|\u540C\u671F\u4E2D"));
@@ -339,7 +549,10 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
           q("em").textContent = s.peak >= 1 ? t("Clip|\u524A\u6CE2|\u30AF\u30EA\u30C3\u30D7") : s.peak >= 0.8 ? t("High|\u504F\u9AD8|\u9AD8\u30EC\u30D9\u30EB") : "";
           q("small").textContent = "RMS " + (20 * Math.log10(s.rms || 0)).toFixed(1) + " dBFS \xB7 " + Math.round(s.volume * 100) + "%";
           if (!reference) {
-            if (!wide) timelines.get(card)?.(s);
+            if (!wide)
+              timelines.get(card)?.(
+                d.viewer?.playing ? { ...s, base: s.signed + d.viewer.delay } : s
+              );
             else {
               const trim = q("[data-key=trim]");
               trim.min = s.auto ? "-180000" : "0";
@@ -348,13 +561,13 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
               );
             }
             q("[data-key=seek]").textContent = t("Rewind picture|\u56DE\u9000\u753B\u9762|\u6620\u50CF\u3092\u623B\u3059") + " " + (Math.abs(s.ms ?? 0) / 1e3).toFixed(2) + " s";
-            q("[data-key=seek]").hidden = !(s.stable && s.ms < 0);
-            q("aside").textContent = (d.mode === "video" ? "" : s.audio?.background === false ? t("No steady background \xB7 |\u672A\u68C0\u6D4B\u5230\u6301\u7EED\u80CC\u666F \xB7 |\u74B0\u5883\u97F3\u4E0D\u8DB3 \xB7 ") : s.audio?.method === "side" ? t("Center removed \xB7 |\u5DF2\u6D88\u9664\u5C45\u4E2D\u58F0 \xB7 |\u4E2D\u592E\u97F3\u9664\u53BB \xB7 ") : t("Background mask \xB7 |\u80CC\u666F\u58F0\u7B5B\u9009 \xB7 |\u74B0\u5883\u97F3\u62BD\u51FA \xB7 ")) + t("Estimate|\u4F30\u7B97|\u63A8\u5B9A") + " " + (s.ms?.toFixed(1) ?? "\u2014") + " ms \xB7 " + t("Score \u2260 probability|\u8BC4\u5206\u975E\u6982\u7387|\u78BA\u7387\u3067\u306F\u306A\u3044") + " " + ((s.audio ?? s.video)?.score.toFixed(2) ?? "\u2014") + (d.mode !== "audio" && !s.motion ? t(" \xB7 No motion| \xB7 \u65E0\u6709\u6548\u753B\u9762\u53D8\u5316| \xB7 \u52D5\u304D\u306A\u3057") : "") + (s.stable && s.ms < 0 ? t(
+            q("[data-key=seek]").hidden = !(!d.viewer && s.stable && s.ms < -80);
+            q("aside").textContent = (d.mode === "video" ? "" : s.audio?.background === false ? t("No steady background \xB7 |\u672A\u68C0\u6D4B\u5230\u6301\u7EED\u80CC\u666F \xB7 |\u74B0\u5883\u97F3\u4E0D\u8DB3 \xB7 ") : s.audio?.method === "side" ? t("Center removed \xB7 |\u5DF2\u6D88\u9664\u5C45\u4E2D\u58F0 \xB7 |\u4E2D\u592E\u97F3\u9664\u53BB \xB7 ") : t("Background mask \xB7 |\u80CC\u666F\u58F0\u7B5B\u9009 \xB7 |\u74B0\u5883\u97F3\u62BD\u51FA \xB7 ")) + t("Estimate|\u4F30\u7B97|\u63A8\u5B9A") + " " + (s.ms?.toFixed(1) ?? "\u2014") + " ms \xB7 " + t("Score \u2260 probability|\u8BC4\u5206\u975E\u6982\u7387|\u78BA\u7387\u3067\u306F\u306A\u3044") + " " + ((s.audio ?? s.video)?.score.toFixed(2) ?? "\u2014") + (d.mode !== "audio" && !s.motion ? t(" \xB7 No motion| \xB7 \u65E0\u6709\u6548\u753B\u9762\u53D8\u5316| \xB7 \u52D5\u304D\u306A\u3057") : "") + (!d.viewer && s.stable && s.ms < -80 ? t(
               " \xB7 If DVR fails, pause the picture manually.| \xB7 \u65E0\u6CD5\u56DE\u9000\u65F6\u8BF7\u624B\u52A8\u6682\u505C\u753B\u9762\u3002| \xB7 \u624B\u52D5\u3067\u6620\u50CF\u3092\u4E00\u6642\u505C\u6B62\u3002"
             ) : "");
           }
           if (!wide && !reference)
-            q("aside").textContent = s.stable && s.ms < 0 ? t(
+            q("aside").textContent = !d.viewer && s.stable && s.ms < -80 ? t(
               "No DVR? Pause the picture for the same duration.|\u4E0D\u652F\u6301\u56DE\u770B\u65F6\uFF0C\u8BF7\u6682\u505C\u753B\u9762\u76F8\u5E94\u65F6\u957F\u3002|\u5DFB\u304D\u623B\u305B\u306A\u3044\u5834\u5408\u306F\u540C\u3058\u6642\u9593\u3060\u3051\u6620\u50CF\u3092\u4E00\u6642\u505C\u6B62\u3002"
             ) : s.conflict ? t(
               "Audio and video disagree|\u58F0\u97F3\u548C\u753B\u9762\u4E0D\u4E00\u81F4|\u97F3\u58F0\u3068\u6620\u50CF\u304C\u4E00\u81F4\u3057\u307E\u305B\u3093"
@@ -380,13 +593,18 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
               );
           }
         }
+        quick?.(d);
+        recover(d);
         if (wide) {
-          el("mix").hidden = !d.ref;
+          el2("mix").hidden = !d.ref;
           if (d.ref) {
-            chart(el("fft"), [d.spectrum]);
-            el("output").textContent = "FFT \xB7 0\u201324 kHz   /   Peak " + (20 * Math.log10(d.outPeak)).toFixed(1) + " dBFS";
+            chart(el2("fft"), [d.spectrum]);
+            el2("output").textContent = "FFT \xB7 0\u201324 kHz   /   Peak " + (20 * Math.log10(d.outPeak)).toFixed(1) + " dBFS";
           }
           report = {
+            viewer: d.viewer,
+            correction: d.correction,
+            masterVolume: d.masterVolume,
             ringMiB: d.sources.length * 181 * 48e3 * 8 / 1048576,
             outPeak: d.outPeak,
             context: d.state,
@@ -401,7 +619,7 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
               )
             )
           };
-          el("diag").textContent = JSON.stringify(report, null, 2);
+          el2("diag").textContent = JSON.stringify(report, null, 2);
         }
       }
       async function call(cmd, extra = {}) {
@@ -412,36 +630,32 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
             ...extra
           });
           if (data?.error || !data) throw Error(data?.error ?? "No response");
-          if (cmd === "add" && data.sources.length === 2 && data.route === "mix") {
-            render(data);
-            await call("route", { value: "replace" });
-            return;
-          }
-          if (data.sources.length === 1 && data.route === "replace" && cmd !== "route") {
-            await call("route", { value: "mix" });
-            return;
-          }
           if (cmd === "stop" || cmd === "remove") sources = [];
           render(data);
         } catch (e) {
-          el("error").removeAttribute("data-note");
+          el2("error").removeAttribute("data-note");
           const reason = String(e).replace(/^(Error: )+/, "");
-          el("error").textContent = reason === "Open CastPhase on a media tab" ? t(
+          el2("error").textContent = reason === "Open CastPhase on a media tab" ? t(
             "Open CastPhase on the tab playing your media.|\u8BF7\u5728\u6B63\u5728\u64AD\u653E\u5A92\u4F53\u7684\u6807\u7B7E\u9875\u6253\u5F00 CastPhase\u3002|\u518D\u751F\u4E2D\u306E\u30BF\u30D6\u3067 CastPhase \u3092\u958B\u3044\u3066\u304F\u3060\u3055\u3044\u3002"
           ) : reason;
         }
       }
       main.onclick = (e) => {
         const x = e.target;
-        if (x.tagName !== "BUTTON") return;
+        if (x.tagName !== "BUTTON" || !x.dataset.key) return;
         const k = x.dataset.key, id = Number(x.closest("article")?.dataset.id);
-        el("error").textContent = "";
-        el("error").removeAttribute("data-note");
+        el2("error").textContent = "";
+        el2("error").removeAttribute("data-note");
         if (k === "add") {
           const button = x;
           button.disabled = true;
           button.textContent = t("Connecting\u2026|\u8FDE\u63A5\u4E2D\u2026|\u63A5\u7D9A\u4E2D\u2026");
-          void call("add", { visual: localStorage.visual === "true" }).finally(() => {
+          const hd = !sources.length && el2("hd").checked;
+          void call("add", {
+            hd,
+            control: !sources.length && el2("control").checked,
+            visual: hd || localStorage.visual === "true"
+          }).finally(() => {
             button.disabled = false;
             void call("get");
           });
@@ -449,8 +663,8 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
         }
         if (k === "forget") {
           localStorage.removeItem("mix");
-          el("error").dataset.note = "true";
-          el("error").textContent = t("Cleared|\u5DF2\u6E05\u9664|\u524A\u9664\u3057\u307E\u3057\u305F");
+          el2("error").dataset.note = "true";
+          el2("error").textContent = t("Cleared|\u5DF2\u6E05\u9664|\u524A\u9664\u3057\u307E\u3057\u305F");
           return;
         }
         if (k === "save") {
@@ -465,20 +679,20 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
               mute
             }))
           );
-          el("error").dataset.note = "true";
-          el("error").textContent = t("Saved locally|\u5DF2\u672C\u5730\u4FDD\u5B58|\u4FDD\u5B58\u3057\u307E\u3057\u305F");
+          el2("error").dataset.note = "true";
+          el2("error").textContent = t("Saved locally|\u5DF2\u672C\u5730\u4FDD\u5B58|\u4FDD\u5B58\u3057\u307E\u3057\u305F");
           return;
         }
         if (k === "load") {
           if (!localStorage.mix) {
-            el("error").textContent = t("No saved mix|\u5C1A\u672A\u4FDD\u5B58|\u672A\u4FDD\u5B58");
+            el2("error").textContent = t("No saved mix|\u5C1A\u672A\u4FDD\u5B58|\u672A\u4FDD\u5B58");
             return;
           }
           void call("preset", { values: JSON.parse(localStorage.mix) });
           return;
         }
         if (k === "sink") {
-          navigator.mediaDevices.selectAudioOutput().then((x2) => call("sink", { value: x2.deviceId })).catch((e2) => el("error").textContent = String(e2));
+          navigator.mediaDevices.selectAudioOutput().then((x2) => call("sink", { value: x2.deviceId })).catch((e2) => el2("error").textContent = String(e2));
           return;
         }
         if (k === "console")
@@ -502,6 +716,7 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
       main.onchange = (e) => {
         const x = e.target;
         if (x.type === "text") return;
+        if (["master", "control", "hd"].includes(x.id)) return;
         if (x.id === "theme" || x.name === "collection") return;
         if (x.id === "language") {
           localStorage.lang = x.value;

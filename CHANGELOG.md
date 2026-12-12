@@ -9,3 +9,10 @@ Added Signature, Studio and Future collections with independent light, dark and 
 ## 0.9.2 · Alignment controls
 
 Guided pairing, commentary selection on the second connection, two-source swap, a drag ruler, exact time entry and keyboard trim. Buttons use short press feedback with reduced-motion support.
+
+## 0.10.0 · Compact controls and picture delay (prerelease)
+
+- Compact popup with smaller typography, a shared output slider, listening presets and collapsible timing controls.
+- On-demand player checks, session opt-in, short slowdown, range-aware rewind, temporary pause, playback verification and fresh matching.
+- Experimental delayed local window for explicitly video-enabled picture tabs. Capture restrictions still apply.
+- Added Chromium player tests and two-tab reverse timing fixtures. See [verification](docs/REFERENCE.md) for intermittent full-session failures.

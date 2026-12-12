@@ -116,6 +116,7 @@ export async function audit({ c, panel, base, connect }) {
   const before = await diag();
   const id = await session();
   assert(id);
+  await popup.click("#expand");
   const trim = popup.locator("[data-key=trim]");
   await trim.focus();
   await popup.evaluate(() => {

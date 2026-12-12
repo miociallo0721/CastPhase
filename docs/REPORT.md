@@ -1,3 +1,5 @@
+> 0.10.0 的新增功能、测试结果与未通过项见 [双向同步验证](REFERENCE.md)。以下为早期版本的测试记录。
+
 # CastPhase 0.9.0 开发与验证报告
 
 交付状态为可安装预发行版。尚未满足完整公开发行验收。当前目录下 dist 可直接加载，release/CastPhase.zip 内根目录含 manifest.json。未创建公共仓库、推送或发布。源码和复现命令见 README.zh-CN.md 和 CONTRIBUTING.md。

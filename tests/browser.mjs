@@ -2,6 +2,36 @@ import { chromium } from "playwright";
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import assert from "node:assert/strict";
+const reverse = !!process.env.REVERSE;
+const clip = reverse
+  ? execFileSync(
+      "ffmpeg",
+      [
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=s=160x90:r=10",
+        "-f",
+        "lavfi",
+        "-i",
+        "anoisesrc=amplitude=0.35:sample_rate=48000:seed=12,tremolo=f=3.05:d=0.86",
+        "-t",
+        "80",
+        "-c:v",
+        "libvpx",
+        "-deadline",
+        "realtime",
+        "-c:a",
+        "libopus",
+        "-f",
+        "webm",
+        "-",
+      ],
+      { maxBuffer: 16000000 },
+    )
+  : null;
 const visual = !!process.env.VISUAL;
 const speech = !!process.env.SPEECH;
 function narration(language, text) {
@@ -27,6 +57,21 @@ const commentary = speech
     }
   : {};
 const server = createServer((req, res) => {
+  if (clip) {
+    if (req.url === "/clip") {
+      res.end(clip);
+      return;
+    }
+    res.setHeader("Content-Type", "text/html");
+    res.end(`<title>Local ${req.url}</title><button>Play</button><video width="320" loop></video><script>
+ const v=document.querySelector("video")
+ document.querySelector("button").onclick=async()=>{
+ v.src=URL.createObjectURL(new Blob([await (await fetch('/clip')).arrayBuffer()],{type:"video/webm"}))
+ await v.play()
+ v.currentTime=5+Date.now()/1000%15
+ }</script>`);
+    return;
+  }
   if (req.url.startsWith("/voice") && speech) {
     res.end(
       Buffer.from(commentary[req.url.slice(6)] ?? commentary["/b"], "base64"),
@@ -41,8 +86,8 @@ const canvas=document.createElement('canvas');canvas.width=640;canvas.height=360
 const g=canvas.getContext('2d')
 function paint(){let n=Math.floor((Date.now()+${req.url === "/a" ? 0 : 800})/400)
 for(let i=0;i<144;i++){g.fillStyle='hsl(165,60%,'+(50+40*Math.sin((i+1)*n*${process.env.SLOW ? 0.0017 : 1.7389}))+ '%)';g.fillRect(i%16*40,Math.floor(i/16)*40,40,40)}
-requestAnimationFrame(paint)}paint()
-const c=new AudioContext({sampleRate:48000}),b=c.createBuffer(voice?2:1,48000*40,48000),p=b.getChannelData(0)
+setTimeout(paint,100)}if(${visual})paint()
+const c=new AudioContext({sampleRate:44100,latencyHint:'playback'}),b=c.createBuffer(voice?2:1,48000*40,48000),p=b.getChannelData(0)
 let seed=321
 for(let i=0;i<p.length;i++){seed=seed*16807%2147483647;p[i]=(seed/2147483647-.5)*(.2+.15*Math.sin(i*.0004))}
 if(voice){
@@ -65,6 +110,9 @@ const c = await chromium.launchPersistentContext("", {
     "--load-extension=" + path,
     "--no-sandbox",
     "--disable-dev-shm-usage",
+    "--disable-gpu",
+    "--disable-background-timer-throttling",
+    "--disable-renderer-backgrounding",
     ...(process.env.AUDIT
       ? [
           "--disable-background-timer-throttling",
@@ -89,18 +137,35 @@ try {
   await panel.reload();
   async function connect(name) {
     const p = await c.newPage();
+    if (reverse) await p.setViewportSize({ width: 480, height: 270 });
     await p.goto("http://127.0.0.1:" + server.address().port + "/" + name);
     await p.click("button");
-    await sleep(400);
+    await sleep(600);
     key("alt+shift+u");
-    await sleep(750);
+    await sleep(1000);
     console.log(c.pages().map((p) => p.url()));
-    const popup = c.pages().find((p) => p.url() === base);
-    if (popup) await popup.click("[data-key=add]");
-    else {
+    const popup = process.env.AUDIT
+      ? null
+      : c.pages().find((p) => p.url() === base);
+    if (popup) {
+      if (name === "c") await popup.click("#expand");
+      await popup.click("[data-key=add]");
+    } else {
       key("Tab");
       key("Tab");
-      key("Tab");
+      if (reverse && name === "a") {
+        key("Tab");
+        key("Tab");
+        key("space");
+        key("Tab");
+        key("Tab");
+        key("space");
+        for (let i = 0; i < 4; i++) key("shift+Tab");
+      }
+      if (name === "c") {
+        key("Return");
+        for (let i = 0; i < 8; i++) key("Tab");
+      }
       key("Return");
     }
     await sleep(1300);
@@ -108,7 +173,97 @@ try {
     key("Escape");
     return p;
   }
-  if (process.env.AUDIT) {
+  if (reverse) {
+    const pic = await connect("a"),
+      voice = await connect("b");
+    const send = (cmd, extra = {}) =>
+      panel.evaluate(
+        ([cmd, extra]) =>
+          chrome.runtime.sendMessage({ to: "host", cmd, ...extra }),
+        [cmd, extra],
+      );
+    const state = await send("get");
+    console.log(
+      "sources",
+      state.sources.map((s) => [s.hd, s.signal, s.title]),
+    );
+    assert(state.sources[0].hd);
+    await pic.evaluate(() => document.querySelector("video").play());
+    const wait = async (fn) => {
+      let d;
+      for (let i = 0; i < 85; i++) {
+        d = await send("get");
+        if (fn(d)) return d;
+        await sleep(300);
+      }
+      throw Error(
+        JSON.stringify([
+          d.correction,
+          d.viewer,
+          d.videoError,
+          d.sources.map((s) => [s.signal, s.ms, s.stable]),
+        ]),
+      );
+    };
+    const now = await pic.evaluate(
+      () => document.querySelector("video").currentTime,
+    );
+    await voice.evaluate(
+      (t) => (document.querySelector("video").currentTime = t - 1.2),
+      now,
+    );
+    await send("reset");
+    await panel.bringToFront();
+    const late = await wait(
+      (d) => d.sources[1].stable && d.sources[1].ms < -900,
+    );
+    console.log("lead", late.sources[1].ms);
+    await panel.click("[data-action=probe]");
+    const probed = await wait((d) => d.correction.phase === "ready");
+    console.log(probed.correction);
+    assert(probed.correction.seekable);
+    const windowPromise = c.waitForEvent("page", { timeout: 10000 });
+    await panel.click("[data-action=viewer]");
+    const win = await windowPromise;
+    win.on("pageerror", console.error);
+    await wait((d) => d.viewer?.playing);
+    assert(
+      await win.evaluate(() =>
+        document
+          .querySelector("canvas")
+          .getContext("2d")
+          .getImageData(0, 0, 500, 300)
+          .data.some((v, i) => i % 4 !== 3 && v > 65),
+      ),
+    );
+    console.log("decoded delayed video");
+    await win.close();
+    await wait((d) => !d.viewer);
+    await panel.bringToFront();
+    await voice.evaluate(
+      (t) => (document.querySelector("video").currentTime = t - 1.2),
+      await pic.evaluate(() => document.querySelector("video").currentTime),
+    );
+    await send("reset");
+    await panel.click("[data-action=auto]");
+    console.log("realigning");
+    await wait((d) => d.correction.phase === "done");
+    const synced = await wait(
+      (d) => d.sources[1].stable && Math.abs(d.sources[1].ms) < 160,
+    );
+    console.log("after seek", synced.sources[1].ms);
+    await pic.evaluate(
+      () => (document.querySelector("video").currentTime += 1.5),
+    );
+    await send("reset");
+    await wait((d) => d.sources[1].stable && d.sources[1].ms < -900);
+    await panel.click("[data-action=pause]");
+    await pic.waitForFunction(() => document.querySelector("video").paused);
+    await wait((d) => d.correction.phase === "done");
+    assert(!(await pic.evaluate(() => document.querySelector("video").paused)));
+    await send("stop");
+    console.log("REVERSE PASS");
+  } else if (process.env.AUDIT) {
     const { audit } = await import("./appearance.mjs");
     await audit({ c, panel, base, connect });
   } else {
@@ -116,6 +271,52 @@ try {
     await panel.bringToFront();
     await panel.screenshot({ path: "assets/acquire.png" });
     if (visual) await panel.selectOption("#mode", "video");
+    if (process.env.SHOTS) {
+      const ui = await c.newPage();
+      await ui.goto(base);
+      await ui.waitForSelector("#quick");
+      await ui.click("#prefsButton");
+      await ui.selectOption("#language", "1");
+      await ui.waitForSelector("#quick");
+      await ui.click("#prefsButton");
+      await ui.locator("main").screenshot({ path: "/tmp/settings.png" });
+      await ui.click("#prefsButton");
+      await ui.locator("[data-route=mix]").click();
+      await ui.waitForSelector("[data-route=mix][aria-pressed=true]");
+      await ui.locator("#master").focus();
+      await ui.keyboard.press("ArrowLeft");
+      await panel.waitForFunction(
+        () =>
+          JSON.parse(document.querySelector("#diag").textContent)
+            .masterVolume === 0.99,
+      );
+      await ui.locator("[data-route=replace]").click();
+      for (const collection of ["signature", "studio", "future"]) {
+        await panel.locator("input[value=" + collection + "]").check();
+        for (const theme of ["dark", "light"]) {
+          await panel.selectOption("#theme", theme);
+          await ui.waitForSelector(
+            "html[data-mode=" + theme + "][data-collection=" + collection + "]",
+          );
+          await sleep(350);
+          await ui
+            .locator("main")
+            .screenshot({ path: "/tmp/" + collection + "-" + theme + ".png" });
+        }
+      }
+      await panel.selectOption("#theme", "dark");
+      await panel.locator("input[value=signature]").check();
+      await ui.click("#expand");
+      await ui.locator(".ruler").waitFor();
+      await ui.click("#expand");
+      await ui.click("#prefsButton");
+      await ui.selectOption("#language", "0");
+      await ui.waitForSelector("#quick");
+      await ui.locator("main").screenshot({ path: "assets/popup.png" });
+      await ui.close();
+      await panel.bringToFront();
+      console.log("QUICK PASS");
+    }
     // Read status and measurements in one render, before a screenshot or the next poll.
     const snapshot = await panel
       .waitForFunction(
@@ -173,18 +374,22 @@ try {
       );
       console.log("Worker restarted");
     }
-    if (!visual) {
+    if (!visual || process.env.SHOTS) {
       const popupPage = await c.newPage();
       await popupPage.setViewportSize({ width: 404, height: 600 });
       await popupPage.goto(base);
-      await popupPage.locator("article").last().waitFor();
+      await popupPage.locator("article").last().waitFor({ state: "attached" });
       await sleep(320);
       assert.equal(await popupPage.inputValue("#route"), "replace");
-      await popupPage.screenshot({ path: "assets/popup.png", fullPage: true });
+      await popupPage.locator("main").screenshot({ path: "assets/popup.png" });
+      await popupPage.click("#expand");
       const control = popupPage.locator(".ruler");
       const input = popupPage.locator(".adjust input");
       await popupPage.locator("[data-key=auto]").click();
-      await popupPage.getByText("Manual", { exact: true }).waitFor();
+      await popupPage
+        .locator("article")
+        .getByText("Manual", { exact: true })
+        .waitFor();
       async function expectDelay(ms) {
         await panel.waitForFunction(
           (v) =>
@@ -214,10 +419,12 @@ try {
       await popupPage.locator("[data-key=auto]").click();
       await popupPage.locator("[data-key=auto][aria-pressed=true]").waitFor();
       console.log("Timing controls passed");
+      await popupPage.click("#prefsButton");
       await popupPage.selectOption("#language", "1");
-      await popupPage.getByText("控制台").waitFor();
+      await popupPage.getByText("控制台").waitFor({ state: "attached" });
+      await popupPage.click("#prefsButton");
       await popupPage.selectOption("#language", "2");
-      await popupPage.getByText("コンソール").waitFor();
+      await popupPage.getByText("コンソール").waitFor({ state: "attached" });
       await popupPage.close();
       await panel.bringToFront();
     }

@@ -2,7 +2,7 @@
 
 **Your screen. Your commentary. In sync.**
 
-English · [简体中文](README.zh-CN.md) · [Download 0.9.2 prerelease](https://github.com/miociallo0721/CastPhase/raw/main/release/CastPhase.zip) · [Demo](assets/demo.gif)
+English · [简体中文](README.zh-CN.md) · [Download 0.10.0 prerelease](https://github.com/miociallo0721/CastPhase/raw/main/release/CastPhase.zip) · [Demo](assets/demo.gif)
 
 Watch a race on one site and listen to commentary from another. CastPhase uses the engine sounds, crowd reactions or game effects shared by both broadcasts to estimate their timing difference. The commentators can speak different languages.
 
@@ -12,7 +12,7 @@ CastPhase runs locally in Chromium. It requires no account or server and uploads
 
 ## Appearance
 
-The popup and console share two settings in the footer. **Appearance** follows your system by default, or stays light or dark. **Color collection** switches between Signature (rose and blue), Studio (warm neutrals) and Future (cool blue and teal). Use the arrow keys on a swatch to switch collections. Changes take effect immediately, including during a live mix.
+Use the sliders icon in the popup or the console footer to change both views. **Appearance** follows your system by default, or stays light or dark. **Color collection** switches between Signature (rose and blue), Studio (warm neutrals) and Future (cool blue and teal). Use the arrow keys on a swatch to switch collections. Changes take effect immediately, including during a live mix.
 
 ![Six CastPhase popup themes with two captured test sources](assets/collections.png)
 
@@ -23,23 +23,34 @@ In Signature, blue marks the reference and pink marks commentary. The lock label
 1. Extract [CastPhase.zip](release/CastPhase.zip). Open `chrome://extensions` or `edge://extensions`, enable **Developer mode**, then choose **Load unpacked**. Select the folder containing `manifest.json`. From a checkout, select `dist/` directly.
 2. Play the video you want to watch with sound enabled. Open CastPhase from the toolbar or press **Alt+Shift+U**. Choose **Use this picture**. The first connected tab is the picture reference.
 3. Open CastPhase in the other tab and select **Use this commentary**. Each tab needs its own authorization. Leave the players unmuted. You can close the popup.
-4. Keep **Background** selected. When **Locked** appears, check a whistle, impact or gear change. The second connection selects **Commentary**. Choose **Mix** to hear both. **Swap** exchanges the two sources.
-5. Choose **Stop all** to release capture. Any player seek you requested stays in effect.
+4. Keep **Background** selected. When **In sync** appears, check a whistle, impact or gear change. The second connection selects **Commentary**. Choose **Mix** to hear both. The swap icon exchanges the two sources.
+5. Choose **Stop** to release capture. Any player seek you requested stays in effect.
+
+![Compact popup with two local sources](assets/popup.png)
+
+## When the picture is ahead
+
+[0.10.0 browser results and limitations](docs/REFERENCE.md)
+
+
+**Align once** slows a normal-speed player to 0.95× for small gaps up to 650 ms. For larger gaps it rewinds within the available range or briefly pauses and resumes. The extension checks for live catch-up and measures again. To allow automatic corrections, opt in under **Picture options** before connecting the first tab or choose **Auto this session** when a lag appears. This applies to a single commentary source. Stop adjustment cancels temporary rate changes or pauses. Completed seeks remain in effect.
+
+For players without usable controls, enable video capture for delayed playback under **Picture options** before connecting. When a lead is confirmed, choose **Delayed window** and watch that window. Leave the original running. This experimental feature uses local VP8 video up to 720p/25 fps and a bounded memory queue. Capture and decoding add latency. Black or protected video, silent audio, inaccessible players or an overloaded device may prevent alignment. CastPhase cannot bypass DRM.
 
 ## Timing and mixing
 
-Drag the ruler or use the arrow keys for 10 ms steps. Hold Shift for 1 ms. The − and + buttons move by 100 ms. Enter `0.75` or `750ms` to set the target, or `+100ms` for a relative change. Press Home on the ruler to reset trim. The readout above the meter shows the applied delay.
+Open **Sync details** to adjust individual tracks. Drag the ruler or use the arrow keys for 10 ms steps. Hold Shift for 1 ms. The − and + buttons move by 100 ms. Enter `0.75` or `750ms` to set the target, or `+100ms` for a relative change. Press Home on the ruler to reset trim. The readout above the meter shows the applied delay.
 
 | What you see | What to do |
 | --- | --- |
 | Positive estimate | Commentary arrives early. Auto delays the audio. Use Trim for small signed corrections. |
-| Negative estimate | Commentary arrives late. Try **Rewind reference** if the player supports DVR, or pause the picture for the indicated duration. |
+| Negative estimate | Commentary arrives late. Choose **Align once** or use a delayed window. |
 | Buffering | Wait for enough history. A 180-second offset needs more than 180 seconds of capture. |
 | No reliable match | Check that both broadcasts include the same event sound. Turn off Auto for a manual delay, or reconnect with **Include video** enabled on both tabs and try Visual or Hybrid. |
 
 The large number shows the delay already applied. The score measures similarity and has no probability interpretation. **Reacquire** clears matching evidence and retains the current delay while searching.
 
-Open **Console** for per-source gain, pan, mute, solo, mono, RMS leveling, site presets, waveform snapshots, output spectrum, timing history and filtered diagnostic export.
+Open **Settings → Console** for per-source gain, pan, mute, solo, mono, RMS leveling, site presets, waveform snapshots, output spectrum, timing history and filtered diagnostic export.
 
 ## How background matching works
 

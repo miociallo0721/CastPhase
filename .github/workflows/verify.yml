@@ -17,6 +17,7 @@ jobs:
       - run: npm run lint && npm run colors && npm test && npm run build
       - run: sudo apt-get update && sudo apt-get install -y xdotool imagemagick ffmpeg espeak-ng xvfb
       - run: npx playwright install --with-deps chromium
+      - run: node tests/player.mjs
       - run: npm run background && SPEECH=1 xvfb-run -a -s '-screen 0 1500x1000x24' npm run browser
       - uses: actions/upload-artifact@v4
         with:

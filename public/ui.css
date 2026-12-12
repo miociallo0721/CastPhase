@@ -660,3 +660,211 @@ body:not(.wide)
     transition-duration: 65ms;
   }
 }
+[hidden] {
+  display: none !important;
+}
+body:not(.wide) {
+  font-size: 12.5px;
+}
+body:not(.wide) main {
+  width: 378px;
+  padding: 16px;
+}
+body:not(.wide) header strong {
+  font-size: 17px;
+  letter-spacing: -0.55px;
+}
+body:not(.wide) header img {
+  width: 27px;
+}
+body:not(.wide) :is(label, small, footer, p) {
+  font-size: 12px;
+}
+body:not(.wide) header {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+body:not(.wide) section {
+  padding: 12px;
+}
+body:not(.wide) #guide h2 {
+  font-size: 15px;
+  margin: 4px 0;
+}
+#optional label {
+  display: block;
+  margin-top: 8px;
+}
+#optional {
+  background: transparent;
+  border: none;
+  padding: 4px 0;
+  color: var(--foreground-muted);
+}
+#prefsButton,
+#expand,
+#actions button,
+#swap,
+#level,
+#pair > div {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+#prefsButton,
+#expand {
+  background: transparent;
+  border-color: transparent;
+  color: var(--foreground-secondary);
+}
+#prefsButton:hover,
+#expand:hover,
+#prefsButton[aria-expanded="true"] {
+  background: var(--surface-hover);
+  color: var(--foreground);
+}
+#expand[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+#expand {
+  font-size: 12px;
+}
+#health {
+  font-size: 13px;
+  padding: 4px 9px;
+  border-radius: 6px;
+  font-weight: 600;
+  white-space: pre;
+}
+#pair {
+  position: relative;
+  padding: 0 14px;
+  margin: 10px 0 16px;
+}
+#pair > div {
+  gap: 12px;
+  padding: 12px 30px 12px 0;
+  line-height: 1.65;
+  font-size: 13px;
+  font-weight: 550;
+}
+#pair > div + button + div {
+  border-top: 1px solid var(--border);
+}
+#pair > div > div {
+  min-width: 0;
+}
+#pair > div > svg {
+  width: 21px;
+  height: 21px;
+  flex: none;
+}
+#pair > div:first-child :is(svg, small) {
+  color: var(--secondary-text);
+}
+#pair > div:last-child :is(svg, small) {
+  color: var(--accent-text);
+}
+#picture,
+#voice {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+#swap {
+  position: absolute;
+  right: 12px;
+  top: calc(50% - 15px);
+  height: 30px;
+  border-radius: 50%;
+  border-color: var(--border);
+  padding: 5px;
+}
+#routes,
+#actions {
+  display: grid;
+  gap: 4px;
+  grid-template-columns: repeat(3, 1fr);
+}
+#routes {
+  padding: 3px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 9px;
+}
+#routes button {
+  background: transparent;
+  border-color: transparent;
+  min-height: 30px;
+  color: var(--foreground-secondary);
+}
+#routes button:hover {
+  background: var(--surface-hover);
+}
+#routes button[aria-pressed="true"] {
+  background: var(--accent-subtle);
+  box-shadow: none;
+  border-color: var(--accent-text);
+  color: var(--accent-text);
+  font-weight: 650;
+}
+#level {
+  margin: 15px 0;
+  gap: 10px;
+  --source: var(--accent-text);
+  color: var(--foreground-secondary);
+}
+#level input {
+  flex: 1;
+}
+#percent {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  width: 36px;
+}
+#actions {
+  grid-template-columns: 1.5fr 1fr;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+#actions button {
+  justify-content: center;
+  min-height: 34px;
+  border-color: var(--border);
+  font-weight: 550;
+}
+#actions button:hover,
+#swap:hover {
+  border-color: var(--border-strong);
+}
+#actions svg {
+  width: 15px;
+}
+#actions .danger svg {
+  fill: currentColor;
+}
+#syncDetails {
+  margin-top: 14px;
+}
+#recovery strong {
+  color: var(--warning);
+}
+#recovery aside {
+  margin: 5px 0;
+  overflow-wrap: anywhere;
+}
+#prefs fieldset {
+  gap: 3px;
+}
+#prefs .choice span {
+  padding: 4px;
+  gap: 3px;
+  font-size: 11px;
+}
+#prefs .choice i {
+  width: 22px;
+}
+#prefs footer {
+  margin-top: 10px;
+}

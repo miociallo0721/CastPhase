@@ -1,3 +1,4 @@
+import { compact, recovery } from "./compact";
 import { mountAlignment } from "./alignment";
 const timelines = new WeakMap<HTMLElement, ReturnType<typeof mountAlignment>>();
 import { chart } from "./charts";
@@ -61,6 +62,8 @@ ${select("route", ["mix", "replace", "monitor"], ["Mix|混音|ミックス", "Co
 ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|总输出|マスター")}</b><i></i>${btn("save", "Save site mix|保存站点混音|サイト別保存")}${btn("forget", "Forget|清除|削除")}${btn("load", "Recall|载入|読込")}${"selectAudioOutput" in navigator.mediaDevices ? btn("sink", "Output device|输出设备|出力先") : ""}</div><canvas aria-label="FFT" id="fft" width="600" height="120"></canvas><small id="output"></small></section><details><summary>${t("Diagnostics & events|诊断和事件|診断とイベント")}</summary><pre id="diag"></pre>${btn("export", "Export JSON|导出 JSON|JSON 保存")}</details>` : ""}
 <footer><label>${t("Appearance|外观|外観")} ${select("theme", ["system", "dark", "light"], ["System|跟随系统|自動", "Dark|深色|ダーク", "Light|浅色|ライト"], "system")}</label><i></i><span id="status"></span>
 <fieldset><legend>${t("Color collection|配色主题|カラー")}</legend>${collections}</fieldset></footer>`;
+const quick = wide ? null : compact(t, call),
+  recover = recovery(t, call);
 let sources: any[] = [];
 let previous = "?",
   report: any = {};
@@ -97,7 +100,7 @@ function render(d: any) {
       d.sources.length >= 2
         ? ""
         : "<section><b>" +
-          (d.ref ? "02 / 03" : "01 / 03") +
+          (d.ref ? "02 / 02" : "01 / 02") +
           "</b><h2>" +
           t(
             d.ref
@@ -189,7 +192,18 @@ function render(d: any) {
     else if (!s.auto) setStatus("neutral", t("Manual|手动|手動"));
     else if (s.conflict) setStatus("warning", t("Conflict|证据冲突|不一致"));
     else if (!s.stable) setStatus("analysis", t("Analyzing|分析中|解析中"));
-    else if (s.ms < 0) setStatus("warning", t("Behind|解说落后|遅延"));
+    else if (
+      ["checking", "seek", "pause", "slow", "verify"].includes(
+        d.correction?.phase,
+      )
+    )
+      setStatus("warning", t("Correcting|校正中|調整中"));
+    else if (d.viewer && !d.viewer.playing)
+      setStatus("warning", t("Buffering|缓冲中|蓄積中"));
+    else if (s.ms + (d.viewer?.delay ?? 0) < -80)
+      setStatus("warning", t("Behind|解说落后|遅延"));
+    else if (s.ms + (d.viewer?.delay ?? 0) > 180000)
+      setStatus("warning", t("Delay limit|超出延迟范围|遅延上限"));
     else if (Math.abs(s.target - s.applied) > 1)
       setStatus("warning", t("Correcting|校正中|調整中"));
     else setStatus("success", t("Locked|已锁定|同期中"));
@@ -230,7 +244,10 @@ function render(d: any) {
       Math.round(s.volume * 100) +
       "%";
     if (!reference) {
-      if (!wide) timelines.get(card)?.(s);
+      if (!wide)
+        timelines.get(card)?.(
+          d.viewer?.playing ? { ...s, base: s.signed + d.viewer.delay } : s,
+        );
       else {
         const trim = q("[data-key=trim]") as HTMLInputElement;
         trim.min = s.auto ? "-180000" : "0";
@@ -243,7 +260,7 @@ function render(d: any) {
         " " +
         (Math.abs(s.ms ?? 0) / 1000).toFixed(2) +
         " s";
-      q("[data-key=seek]").hidden = !(s.stable && s.ms < 0);
+      q("[data-key=seek]").hidden = !(!d.viewer && s.stable && s.ms < -80);
       q("aside").textContent =
         (d.mode === "video"
           ? ""
@@ -262,7 +279,7 @@ function render(d: any) {
         (d.mode !== "audio" && !s.motion
           ? t(" · No motion| · 无有效画面变化| · 動きなし")
           : "") +
-        (s.stable && s.ms < 0
+        (!d.viewer && s.stable && s.ms < -80
           ? t(
               " · If DVR fails, pause the picture manually.| · 无法回退时请手动暂停画面。| · 手動で映像を一時停止。",
             )
@@ -270,7 +287,7 @@ function render(d: any) {
     }
     if (!wide && !reference)
       q("aside").textContent =
-        s.stable && s.ms < 0
+        !d.viewer && s.stable && s.ms < -80
           ? t(
               "No DVR? Pause the picture for the same duration.|不支持回看时，请暂停画面相应时长。|巻き戻せない場合は同じ時間だけ映像を一時停止。",
             )
@@ -309,6 +326,8 @@ function render(d: any) {
         );
     }
   }
+  quick?.(d);
+  recover(d);
   if (wide) {
     el("mix").hidden = !d.ref;
     if (d.ref) {
@@ -319,6 +338,9 @@ function render(d: any) {
         " dBFS";
     }
     report = {
+      viewer: d.viewer,
+      correction: d.correction,
+      masterVolume: d.masterVolume,
       ringMiB: (d.sources.length * 181 * 48000 * 8) / 1048576,
       outPeak: d.outPeak,
       context: d.state,
@@ -346,19 +368,6 @@ async function call(cmd: string, extra = {}) {
       ...extra,
     });
     if (data?.error || !data) throw Error(data?.error ?? "No response");
-    if (cmd === "add" && data.sources.length === 2 && data.route === "mix") {
-      render(data);
-      await call("route", { value: "replace" });
-      return;
-    }
-    if (
-      data.sources.length === 1 &&
-      data.route === "replace" &&
-      cmd !== "route"
-    ) {
-      await call("route", { value: "mix" });
-      return;
-    }
     if (cmd === "stop" || cmd === "remove") sources = [];
     render(data);
   } catch (e) {
@@ -374,7 +383,7 @@ async function call(cmd: string, extra = {}) {
 }
 main.onclick = (e) => {
   const x = e.target as HTMLElement;
-  if (x.tagName !== "BUTTON") return;
+  if (x.tagName !== "BUTTON" || !x.dataset.key) return;
   const k = x.dataset.key!,
     id = Number(x.closest("article")?.dataset.id);
   el("error").textContent = "";
@@ -383,7 +392,12 @@ main.onclick = (e) => {
     const button = x as HTMLButtonElement;
     button.disabled = true;
     button.textContent = t("Connecting…|连接中…|接続中…");
-    void call("add", { visual: localStorage.visual === "true" }).finally(() => {
+    const hd = !sources.length && (el("hd") as HTMLInputElement).checked;
+    void call("add", {
+      hd,
+      control: !sources.length && (el("control") as HTMLInputElement).checked,
+      visual: hd || localStorage.visual === "true",
+    }).finally(() => {
       button.disabled = false;
       void call("get");
     });
@@ -447,6 +461,7 @@ main.onclick = (e) => {
 main.onchange = (e) => {
   const x = e.target as HTMLInputElement;
   if (x.type === "text") return;
+  if (["master", "control", "hd"].includes(x.id)) return;
   if (x.id === "theme" || x.name === "collection") return;
   if (x.id === "language") {
     localStorage.lang = x.value;

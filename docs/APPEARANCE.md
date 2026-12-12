@@ -1,10 +1,12 @@
+> [0.10.0 verification](REFERENCE.md) covers the compact popup. The original full audit below predates this revision.
+
 # Soft Precision
 
 The paired signals in the fixed mark begin out of phase and share a final horizontal segment. The rose and blue are reserved for the Signature brand. The other collections change the working surface without changing the extension icon.
 
 ## Behavior
 
-The footer has independent Appearance and Color collection controls. A new profile starts with Signature and System. The original localStorage key `theme` remains the source of the light, dark or system preference. `collection` defaults to Signature. A blocking extension script resolves both before the stylesheets and listens to OS color scheme and extension storage changes. Native radios provide an accessible name, arrow navigation and a check mark. The visible focus outline follows keyboard focus.
+The popup settings and console footer have independent Appearance and Color collection controls. A new profile starts with Signature and System. The original localStorage key `theme` remains the source of the light, dark or system preference. `collection` defaults to Signature. A blocking extension script resolves both before the stylesheets and listens to OS color scheme and extension storage changes. Native radios provide an accessible name, arrow navigation and a check mark. The visible focus outline follows keyboard focus.
 
 The root attributes select static CSS tokens. The build uses Culori to adjust OKLCH lightness, tint surfaces and emit literal sRGB hex colors. There is no runtime color library and no dependency on CSS relative color syntax. The appearance module never messages the media host. Existing canvases repaint from weakly held series on a palette change. Color transitions last 170–220 ms and honor reduced motion. Canvas traces, meters and delay readouts have no transition of their own.
 

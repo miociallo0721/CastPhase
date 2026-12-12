@@ -1,4 +1,23 @@
-export {};
+import { Correction } from "./correction";
+import { Relay } from "./relay";
+const correction = new Correction();
+let masterVolume = 1;
+let relay: Relay | undefined,
+  videoError = "",
+  policy = "manual";
+function endViewer(reason = "") {
+  relay?.close(reason);
+  relay = undefined;
+  videoError = reason;
+  routeAll();
+}
+function releaseControls() {
+  correction.cancel();
+  policy = "manual";
+  if (relay) endViewer();
+  videoError = "";
+}
+
 type Channel = {
   s: Record<string, any>;
   stream: MediaStream;
@@ -48,15 +67,24 @@ function routeAll() {
         ? s.solo
         : route === "mix" || (route === "monitor") === (s.id === ref));
     gain.gain.setTargetAtTime(
-      audible ? s.volume * (s.normalize ? (s.factor ?? 1) : 1) : 0,
+      audible
+        ? masterVolume * s.volume * (s.normalize ? (s.factor ?? 1) : 1)
+        : 0,
       ctx.currentTime,
       0.015,
     );
     pan.pan.setTargetAtTime(s.pan, ctx.currentTime, 0.015);
+    const picture = relay?.playing ? relay.delay : 0;
     s.target =
       s.id === ref
-        ? 0
-        : Math.min(180000, Math.max(0, (s.auto ? s.base : 0) + s.trim));
+        ? picture
+        : Math.min(
+            180000,
+            Math.max(
+              0,
+              (s.auto ? (picture ? picture + s.signed : s.base) : 0) + s.trim,
+            ),
+          );
     line.port.postMessage({ ms: s.target, mono: s.mono });
   }
 }
@@ -104,6 +132,12 @@ async function init() {
     if (!!s.stable !== !!d.stable)
       log(d.stable ? "Match confirmed" : "Match lost");
     Object.assign(s, { stable: false, drift: null }, d);
+    if (d.stable) {
+      s.signed = d.ms;
+      if (relay?.playing) routeAll();
+      if (!relay && channels.size === 2 && s.auto && !d.conflict)
+        correction.consider(ref, d.id, d.ms);
+    }
     // A previously leading feed can fall behind after a seek or ad break.
     if (d.stable && d.ms < 0 && s.base) {
       s.base = 0;
@@ -121,7 +155,9 @@ async function init() {
 function remove(id: number) {
   const c = channels.get(id);
   if (!c) return;
+  releaseControls();
   channels.delete(id);
+  if (channels.size === 1) route = "mix";
   c.stream.getTracks().forEach((t) => t.stop());
   c.input.disconnect();
   c.line.port.postMessage({ stop: true });
@@ -145,6 +181,7 @@ function remove(id: number) {
     void ctx.close();
     mode = "audio";
     session = "";
+    masterVolume = 1;
   } else routeAll();
 }
 async function add(d: any) {
@@ -156,9 +193,9 @@ async function add(d: any) {
       ? {
           mandatory: {
             ...mandatory,
-            maxWidth: 640,
-            maxHeight: 360,
-            maxFrameRate: 5,
+            maxWidth: d.hd ? 1280 : 640,
+            maxHeight: d.hd ? 720 : 360,
+            maxFrameRate: d.hd ? 25 : 5,
           },
         }
       : false,
@@ -180,6 +217,10 @@ async function add(d: any) {
       sampleRate,
       channelCount,
       visual: d.visual,
+      hd: !!d.hd,
+      signed: 0,
+      signal: "pending",
+
       volume: 1,
       pan: 0,
       auto: true,
@@ -199,7 +240,17 @@ async function add(d: any) {
       v.play().catch(() => log("Video unavailable"));
     }
     channels.set(d.id, c);
-    if (!ref) ref = d.id;
+    if (!ref) {
+      ref = d.id;
+      policy = d.control ? "auto" : "manual";
+      correction.allowed = !!d.control;
+      videoError = "";
+    }
+    if (channels.size === 2) route = "replace";
+    if (channels.size > 2 && (correction.allowed || correction.running)) {
+      correction.cancel();
+      policy = "manual";
+    }
     line.port.onmessage = ({ data }) => {
       if (!channels.has(d.id)) return;
       const { p, side, ...metrics } = data;
@@ -243,6 +294,13 @@ canvas.height = 9;
 const g = canvas.getContext("2d", { willReadFrequently: true })!;
 setInterval(() => {
   if (!channels.size) return;
+  if (correction.running)
+    void correction.poll().then((done) => {
+      if (done) {
+        log(correction.status.phase);
+        reset();
+      }
+    });
   for (const c of channels.values()) {
     const { video: v, s } = c;
     if (!v || v.readyState < 2) continue;
@@ -255,6 +313,15 @@ setInterval(() => {
       { length: 144 },
       (_, i) => pixels[i * 4 + 1],
     );
+    const dark = !pixels.some((n, i) => i % 4 !== 3 && n >= 14);
+    if (!dark) s.visibleAt = ctx.currentTime;
+    s.signal =
+      dark && ctx.currentTime - (s.visibleAt ?? 0) > 2
+        ? "black"
+        : dark
+          ? "pending"
+          : "visible";
+    if (s.id === ref && relay && s.signal === "black") endViewer("black");
     if (c.previous) {
       const delta = curr.map((x, i) => x - (c.older ?? c.previous!)[i]),
         norm = Math.hypot(...delta);
@@ -286,15 +353,60 @@ async function command(d: any) {
     await (
       ctx as AudioContext & { setSinkId: (s: string) => Promise<void> }
     ).setSinkId(d.value);
+  if (d.cmd === "master" && Number.isFinite(d.value))
+    masterVolume = Math.max(0, Math.min(1, d.value));
+  if (d.cmd === "control") {
+    if (!d.value) {
+      const pending = correction.running;
+      correction.cancel();
+      policy = "manual";
+      if (pending) reset();
+    } else if (!relay && !correction.running && channels.size === 2) {
+      correction.cancel();
+      policy = "auto";
+      correction.allowed = true;
+    }
+  }
+  if (d.cmd === "endViewer") endViewer();
+  if (["probe", "seek", "pause", "slow", "auto", "viewer"].includes(d.cmd)) {
+    if (!s || s.id === ref || correction.running || relay)
+      throw Error("Unavailable");
+    const lag = -s.ms;
+    if (
+      d.cmd !== "probe" &&
+      (!s.stable ||
+        s.conflict ||
+        !Number.isFinite(lag) ||
+        lag <= 0 ||
+        lag > 180000)
+    )
+      throw Error("No confirmed lag");
+    if (d.cmd === "viewer") {
+      const c = channels.get(ref)!;
+      if (
+        !c.video ||
+        !c.s.hd ||
+        c.s.signal !== "visible" ||
+        typeof VideoEncoder === "undefined"
+      )
+        throw Error("Video unavailable");
+      correction.cancel();
+      policy = "manual";
+      videoError = "";
+      relay = new Relay(session, c.video, lag, endViewer, routeAll);
+    } else await correction.start(ref, d.id, Math.max(1, lag || 1), d.cmd);
+  }
   if (d.cmd === "stop") for (const id of channels.keys()) remove(id);
   if (d.cmd === "remove") remove(d.id);
   if (d.cmd === "navigation" && s) {
+    releaseControls();
     s.title = "Tab " + d.id;
     s.site = "";
     reset();
   }
   if (d.cmd === "reset" && channels.size) reset();
   if (d.cmd === "ref" && s) {
+    releaseControls();
     ref = d.id;
     for (const c of channels.values()) c.s.base = c.s.trim = 0;
     reset();
@@ -318,7 +430,14 @@ async function command(d: any) {
     }
   }
   if (d.cmd === "set" && s) {
-    if (d.key === "auto" && !d.value) s.trim = Math.max(0, s.trim);
+    if (d.key === "auto" && !d.value) {
+      s.trim = Math.max(0, s.trim);
+      if (correction.running || correction.allowed) {
+        correction.cancel();
+        policy = "manual";
+        reset();
+      }
+    }
     const bounds: Record<string, number[]> = {
       volume: [0, 2],
       trim: [s.auto ? -180000 : 0, 180000],
@@ -336,6 +455,13 @@ async function command(d: any) {
   if (d.cmd !== "get") routeAll();
   return {
     ...output(),
+    masterVolume,
+    correction: correction.status,
+    policy: correction.suspended ? "manual" : policy,
+    videoError,
+    viewer: relay
+      ? { ...relay.stats, playing: relay.playing, delay: relay.delay }
+      : null,
     session,
     mode,
     route,

@@ -14,6 +14,7 @@ await build({
     "worker",
     "theme",
     "ui",
+    "viewer",
   ].map((n) => "src/" + n + ".ts"),
   bundle: true,
   outdir: "dist",
