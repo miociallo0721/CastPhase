@@ -526,3 +526,137 @@ footer label select {
 .danger:active {
   background: var(--error-subtle);
 }
+.align {
+  flex: 1;
+  min-width: 218px;
+  padding: 4px 0;
+}
+.adjust,
+.scale {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.adjust button {
+  font-size: 17px;
+  line-height: 1;
+  width: 32px;
+  height: 30px;
+}
+.adjust label {
+  font:
+    18px ui-monospace,
+    monospace;
+  color: var(--foreground-muted);
+}
+.adjust input {
+  font: inherit;
+  font-size: 22px;
+  color: var(--foreground);
+  border: 0;
+  background: transparent;
+  width: 96px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  border-radius: 4px;
+}
+.adjust input:hover,
+.adjust input:focus {
+  background: var(--surface-hover);
+}
+.adjust input:invalid {
+  color: var(--error);
+}
+.ruler {
+  height: 31px;
+  position: relative;
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+  border-radius: 3px;
+}
+.ruler i {
+  position: absolute;
+  inset: 6px 0;
+  background:
+    repeating-linear-gradient(
+        to right,
+        var(--chart-axis) 0 1px,
+        transparent 1px 8px
+      )
+      calc(50% + var(--shift)) center / 40px 6px repeat-x,
+    repeating-linear-gradient(
+        to right,
+        var(--chart-axis) 0 1px,
+        transparent 1px 40px
+      )
+      calc(50% + var(--shift)) center / 40px 14px repeat-x;
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black 14%,
+    black 86%,
+    transparent
+  );
+}
+.ruler:after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 5px;
+  height: 21px;
+  width: 2px;
+  background: var(--source);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.scale small,
+.scale button {
+  font-size: 11px;
+}
+.scale button {
+  background: transparent;
+  border-color: transparent;
+  color: var(--accent-text);
+  font-variant-numeric: tabular-nums;
+}
+.scale button:hover {
+  background: var(--accent-subtle);
+}
+body:not(.wide) article[data-role="reference"] .row:nth-child(3),
+body:not(.wide) article[data-role="reference"] p {
+  display: none;
+}
+body:not(.wide) .paired article[data-role="commentary"] p {
+  margin: 0;
+}
+body:not(.wide) .paired article[data-role="commentary"] output {
+  font-size: 16px;
+}
+body:not(.wide) .paired article[data-role="commentary"] .row:has(.align) {
+  margin-top: 9px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+body:not(.wide)
+  article[data-role="commentary"]
+  .row:has(.align)
+  [data-key="seek"]:not([hidden]) {
+  flex: 1 0 100%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ready button {
+    transition:
+      transform 145ms cubic-bezier(0.2, 0.7, 0.2, 1),
+      background-color 190ms ease-out,
+      color 170ms ease-out,
+      border-color 180ms ease-out,
+      box-shadow 160ms ease-out;
+  }
+  .ready button:not(:disabled):hover {
+    transform: translateY(-1px);
+  }
+  .ready button:not(:disabled):active {
+    transform: translateY(0) scale(0.97);
+    transition-duration: 65ms;
+  }
+}

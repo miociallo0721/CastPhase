@@ -1,6 +1,6 @@
 {
   "name": "castphase",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "Your screen. Your commentary. In sync.",
   "scripts": {
     "test": "node tests/line.mjs && tsx tests/check.ts",

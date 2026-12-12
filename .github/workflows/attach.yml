@@ -1,0 +1,29 @@
+name: Attach verified extension
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag
+        required: true
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Attach the exact ZIP from the release tag
+        env:
+          TAG: ${{ inputs.tag || github.event.release.tag_name }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh api "repos/$GH_REPO/contents/release/CastPhase.zip?ref=$TAG" --jq .content | base64 --decode > CastPhase.zip
+          unzip -tq CastPhase.zip
+          test "v$(unzip -p CastPhase.zip manifest.json | jq -r .version)" = "$TAG"
+          if ! gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qx 'CastPhase.zip'; then
+            gh release upload "$TAG" CastPhase.zip
+          fi

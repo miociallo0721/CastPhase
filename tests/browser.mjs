@@ -116,14 +116,25 @@ try {
     await panel.bringToFront();
     await panel.screenshot({ path: "assets/acquire.png" });
     if (visual) await panel.selectOption("#mode", "video");
-    await panel
-      .getByText("Locked", { exact: true })
-      .waitFor({ timeout: 18000 })
+    // Read status and measurements in one render, before a screenshot or the next poll.
+    const snapshot = await panel
+      .waitForFunction(
+        () => {
+          if (
+            document.querySelector("article strong[data-tone=success]")
+              ?.textContent !== "Locked"
+          )
+            return false;
+          return JSON.parse(document.querySelector("#diag").textContent);
+        },
+        undefined,
+        { timeout: 18000 },
+      )
       .catch(async (e) => {
         console.log(await panel.locator("#diag").textContent());
         throw e;
       });
-    await sleep(600);
+    const locked = await snapshot.jsonValue();
     await panel.screenshot({
       path: visual ? "assets/visual.png" : "assets/console.png",
     });
@@ -132,7 +143,7 @@ try {
 
     const diag = async () =>
       JSON.parse(await panel.locator("#diag").textContent());
-    const locked = await diag();
+
     console.log(JSON.stringify(locked));
     assert(
       visual
@@ -167,7 +178,42 @@ try {
       await popupPage.setViewportSize({ width: 404, height: 600 });
       await popupPage.goto(base);
       await popupPage.locator("article").last().waitFor();
+      await sleep(320);
+      assert.equal(await popupPage.inputValue("#route"), "replace");
       await popupPage.screenshot({ path: "assets/popup.png", fullPage: true });
+      const control = popupPage.locator(".ruler");
+      const input = popupPage.locator(".adjust input");
+      await popupPage.locator("[data-key=auto]").click();
+      await popupPage.getByText("Manual", { exact: true }).waitFor();
+      async function expectDelay(ms) {
+        await panel.waitForFunction(
+          (v) =>
+            JSON.parse(document.querySelector("#diag").textContent).channels[1]
+              .applied === v,
+          ms,
+          { timeout: 4000 },
+        );
+      }
+      await input.fill("320ms");
+      await input.press("Enter");
+      await expectDelay(320);
+      await popupPage.locator('[data-step="100"]').click();
+      await expectDelay(420);
+      await control.press("ArrowLeft");
+      await expectDelay(410);
+      await control.press("Shift+ArrowRight");
+      await expectDelay(411);
+      const box = await control.boundingBox();
+      await popupPage.mouse.move(box.x + 50, box.y + 10);
+      await popupPage.mouse.down();
+      await popupPage.mouse.move(box.x + 90, box.y + 10);
+      await popupPage.mouse.up();
+      await expectDelay(511);
+      await control.press("Home");
+      await expectDelay(0);
+      await popupPage.locator("[data-key=auto]").click();
+      await popupPage.locator("[data-key=auto][aria-pressed=true]").waitFor();
+      console.log("Timing controls passed");
       await popupPage.selectOption("#language", "1");
       await popupPage.getByText("控制台").waitFor();
       await popupPage.selectOption("#language", "2");

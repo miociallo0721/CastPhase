@@ -1,3 +1,5 @@
+import { mountAlignment } from "./alignment";
+const timelines = new WeakMap<HTMLElement, ReturnType<typeof mountAlignment>>();
 import { chart } from "./charts";
 const wide = location.hash === "#console",
   main = document.querySelector("main")!;
@@ -74,6 +76,19 @@ function render(d: any) {
   const changed = previous !== key;
   previous = key;
   el("controls").hidden = !d.ref;
+  (el("route") as HTMLSelectElement).disabled = sources.length < 2;
+  const add = main.querySelector<HTMLButtonElement>("[data-key=add]");
+  if (add && !add.disabled) {
+    add.textContent = t(
+      !d.ref
+        ? "Use this picture|使用这个画面|映像に設定"
+        : sources.length === 1
+          ? "Use this commentary|使用这个解说|解説に設定"
+          : "Add source|添加来源|追加",
+    );
+    add.classList.toggle("primary", sources.length < 2);
+  }
+  main.classList.toggle("paired", sources.length > 1);
   el("status").textContent = d.ref
     ? d.state + " · " + d.rate + " Hz"
     : t("Idle · local only|空闲 · 仅本地|待機中 · ローカル");
@@ -82,7 +97,7 @@ function render(d: any) {
       d.sources.length >= 2
         ? ""
         : "<section><b>" +
-          (d.ref ? "02 / 02" : "01 / 02") +
+          (d.ref ? "02 / 03" : "01 / 03") +
           "</b><h2>" +
           t(
             d.ref
@@ -92,8 +107,8 @@ function render(d: any) {
           "</h2>" +
           t(
             d.ref
-              ? "Open the other playing tab and connect it with Alt+Shift+U. Common game or crowd sounds drive matching. Commentary stays audible. Check lip sync before muting the reference.|在另一个正在播放的标签页按 Alt+Shift+U 并连接。按共同的比赛或现场背景声匹配，保留解说原声，请核对画面后再静音参考源。|別の再生タブで Alt+Shift+U を押して接続。共通音で自動検出します。同期を確認してください。"
-              : "Play your video, then open CastPhase on that tab (Alt+Shift+U) and connect. For visual matching include video on both tabs.|播放视频，在该页按 Alt+Shift+U 打开扩展并连接。画面匹配需要两页都勾选包含画面。|動画を再生し Alt+Shift+U で接続。映像照合には両方の映像を取得してください。",
+              ? "Open CastPhase in the commentary tab. Keep both players unmuted.|在解说页打开 CastPhase，两个播放器都保持有声。|解説のタブで開き、両方の音声をオンにしてください。"
+              : "Play the video with sound. Open CastPhase there with Alt+Shift+U.|播放带声音的视频，在该页按 Alt+Shift+U。|動画を音声付きで再生し、Alt+Shift+U で開きます。",
           ) +
           "</section>";
     el("tracks").replaceChildren();
@@ -128,11 +143,11 @@ function render(d: any) {
       );
       card.dataset.role = reference ? "reference" : "commentary";
 
-      card.innerHTML = `<div class="row"><b>${reference ? t("REFERENCE|参考画面|基準") : t("COMMENTARY|辅助解说|解説") + " " + String(index).padStart(2, "0")}</b><i></i>${reference ? "" : btn("ref", "Set reference|设为参考|基準にする")}${btn("remove", "Release|断开|解除")}</div><h2></h2>
+      card.innerHTML = `<div class="row"><b>${reference ? t("REFERENCE|参考画面|基準") : t("COMMENTARY|辅助解说|解説") + " " + String(index).padStart(2, "0")}</b><i></i>${reference ? "" : btn("ref", sources.length === 2 ? "Swap|交换|入れ替え" : "Set reference|设为参考|基準にする")}${btn("remove", "Release|断开|解除")}</div><h2></h2>
  <div class="row"><output></output><i></i><strong></strong></div><p></p>
  <meter aria-label="Peak" max="1"></meter><small></small><em></em>
  <div class="row"><label>${t("Gain|增益|ゲイン")} <input type="range" data-key="volume" max="2" step=".01"></label>${btn("mute", "Mute|静音|消音")}${btn("solo", "Solo|独听|ソロ")}</div>
- ${reference ? "" : `<div class="row">${btn("auto", "Auto|自动|自動")}<label><span></span> <input type="number" min="-180000" max="180000" data-key="trim"> ms</label>${btn("seek", "Rewind reference|回退参考画面|基準を戻す")}</div><aside></aside>`}
+ ${reference ? "" : `<div class="row">${btn("auto", "Auto|自动|自動")}${wide ? '<label><span></span> <input type="number" min="-180000" max="180000" data-key="trim"> ms</label>' : '<div class="align"></div>'}${btn("seek", "Rewind reference|回退参考画面|基準を戻す")}</div><aside></aside>`}
  ${
    wide
      ? `<div class="row"><label>${t("Pan|声像|パン")} <input type="range" min="-1" max="1" step=".01" data-key="pan"></label>${btn("mono", "Mono|单声道|モノ")}${btn("normalize", "Level RMS|均衡响度|音量補正")}${s.visual ? '<label>Crop % <input data-key="crop" type="number" min="0" max="40"></label>' : ""}</div>
@@ -142,6 +157,15 @@ function render(d: any) {
  }`;
       card.querySelector("h2")!.textContent = s.title;
       el("tracks").append(card);
+      if (!reference && !wide)
+        timelines.set(
+          card,
+          mountAlignment(
+            card,
+            t,
+            (value) => void call("set", { id: s.id, key: "trim", value }),
+          ),
+        );
     }
     const card = el("c" + s.id),
       q = (name: string) => card.querySelector(name) as HTMLElement;
@@ -169,6 +193,16 @@ function render(d: any) {
     else if (Math.abs(s.target - s.applied) > 1)
       setStatus("warning", t("Correcting|校正中|調整中"));
     else setStatus("success", t("Locked|已锁定|同期中"));
+    if (
+      !wide &&
+      !reference &&
+      !s.stable &&
+      s.auto &&
+      !s.conflict &&
+      s.target <= s.available * 1000 &&
+      d.state === "running"
+    )
+      setStatus("analysis", t("Matching…|匹配中…|照合中…"));
     q("p").textContent =
       t("Buffer|缓冲|バッファ") +
       " " +
@@ -178,6 +212,7 @@ function render(d: any) {
       " " +
       Math.round(s.target) +
       " ms";
+    if (!wide && reference) q("output").textContent = t("Picture|画面|映像");
     const meter = q("meter") as HTMLMeterElement;
     meter.value = s.peak ?? 0;
     meter.dataset.level =
@@ -195,11 +230,19 @@ function render(d: any) {
       Math.round(s.volume * 100) +
       "%";
     if (!reference) {
-      const trim = q("[data-key=trim]") as HTMLInputElement;
-      trim.min = s.auto ? "-180000" : "0";
-      q("label span").textContent = t(
-        s.auto ? "Trim|微调|微調整" : "Delay|延迟|遅延",
-      );
+      if (!wide) timelines.get(card)?.(s);
+      else {
+        const trim = q("[data-key=trim]") as HTMLInputElement;
+        trim.min = s.auto ? "-180000" : "0";
+        q("label span").textContent = t(
+          s.auto ? "Trim|微调|微調整" : "Delay|延迟|遅延",
+        );
+      }
+      q("[data-key=seek]").textContent =
+        t("Rewind picture|回退画面|映像を戻す") +
+        " " +
+        (Math.abs(s.ms ?? 0) / 1000).toFixed(2) +
+        " s";
       q("[data-key=seek]").hidden = !(s.stable && s.ms < 0);
       q("aside").textContent =
         (d.mode === "video"
@@ -225,8 +268,31 @@ function render(d: any) {
             )
           : "");
     }
+    if (!wide && !reference)
+      q("aside").textContent =
+        s.stable && s.ms < 0
+          ? t(
+              "No DVR? Pause the picture for the same duration.|不支持回看时，请暂停画面相应时长。|巻き戻せない場合は同じ時間だけ映像を一時停止。",
+            )
+          : s.conflict
+            ? t(
+                "Audio and video disagree|声音和画面不一致|音声と映像が一致しません",
+              )
+            : s.auto && !s.stable
+              ? t(
+                  d.mode === "video"
+                    ? "Looking for shared motion|寻找共同画面|共通映像を検出中"
+                    : "Listening for shared background sound|识别共同背景声|共通の環境音を検出中",
+                )
+              : s.auto
+                ? t("Estimate|估算|推定") +
+                  " " +
+                  (s.ms / 1000).toFixed(3) +
+                  " s"
+                : "";
     card.querySelectorAll<HTMLInputElement>("input").forEach((x) => {
-      if (document.activeElement !== x) x.value = s[x.dataset.key!];
+      if (x.type !== "text" && document.activeElement !== x)
+        x.value = s[x.dataset.key!];
     });
     for (const k of ["mute", "solo", "mono", "normalize", "auto"])
       q("[data-key=" + k + "]")?.setAttribute("aria-pressed", String(!!s[k]));
@@ -280,6 +346,19 @@ async function call(cmd: string, extra = {}) {
       ...extra,
     });
     if (data?.error || !data) throw Error(data?.error ?? "No response");
+    if (cmd === "add" && data.sources.length === 2 && data.route === "mix") {
+      render(data);
+      await call("route", { value: "replace" });
+      return;
+    }
+    if (
+      data.sources.length === 1 &&
+      data.route === "replace" &&
+      cmd !== "route"
+    ) {
+      await call("route", { value: "mix" });
+      return;
+    }
     if (cmd === "stop" || cmd === "remove") sources = [];
     render(data);
   } catch (e) {
@@ -300,6 +379,16 @@ main.onclick = (e) => {
     id = Number(x.closest("article")?.dataset.id);
   el("error").textContent = "";
   el("error").removeAttribute("data-note");
+  if (k === "add") {
+    const button = x as HTMLButtonElement;
+    button.disabled = true;
+    button.textContent = t("Connecting…|连接中…|接続中…");
+    void call("add", { visual: localStorage.visual === "true" }).finally(() => {
+      button.disabled = false;
+      void call("get");
+    });
+    return;
+  }
   if (k === "forget") {
     localStorage.removeItem("mix");
     el("error").dataset.note = "true";
@@ -357,6 +446,7 @@ main.onclick = (e) => {
 };
 main.onchange = (e) => {
   const x = e.target as HTMLInputElement;
+  if (x.type === "text") return;
   if (x.id === "theme" || x.name === "collection") return;
   if (x.id === "language") {
     localStorage.lang = x.value;

@@ -2,7 +2,7 @@
 
 **Your screen. Your commentary. In sync.**
 
-English · [简体中文](README.zh-CN.md) · [Download 0.9.1 prerelease](https://github.com/miociallo0721/CastPhase/raw/main/release/CastPhase.zip) · [Demo](assets/demo.gif)
+English · [简体中文](README.zh-CN.md) · [Download 0.9.2 prerelease](https://github.com/miociallo0721/CastPhase/raw/main/release/CastPhase.zip) · [Demo](assets/demo.gif)
 
 Watch a race on one site and listen to commentary from another. CastPhase uses the engine sounds, crowd reactions or game effects shared by both broadcasts to estimate their timing difference. The commentators can speak different languages.
 
@@ -21,12 +21,14 @@ In Signature, blue marks the reference and pink marks commentary. The lock label
 ## Get started
 
 1. Extract [CastPhase.zip](release/CastPhase.zip). Open `chrome://extensions` or `edge://extensions`, enable **Developer mode**, then choose **Load unpacked**. Select the folder containing `manifest.json`. From a checkout, select `dist/` directly.
-2. Play the video you want to watch with sound enabled. Open CastPhase from the toolbar or press **Alt+Shift+U**. Choose **Connect this tab**. The first connected tab is the picture reference.
-3. Repeat in each commentary tab. Each tab needs its own authorization. Leave the players unmuted. You can close the popup.
-4. Keep **Background** selected. When **Locked** appears, check a whistle, impact or gear change. Select **Commentary** in the mixer to hear only the other feed.
+2. Play the video you want to watch with sound enabled. Open CastPhase from the toolbar or press **Alt+Shift+U**. Choose **Use this picture**. The first connected tab is the picture reference.
+3. Open CastPhase in the other tab and select **Use this commentary**. Each tab needs its own authorization. Leave the players unmuted. You can close the popup.
+4. Keep **Background** selected. When **Locked** appears, check a whistle, impact or gear change. The second connection selects **Commentary**. Choose **Mix** to hear both. **Swap** exchanges the two sources.
 5. Choose **Stop all** to release capture. Any player seek you requested stays in effect.
 
 ## Timing and mixing
+
+Drag the ruler or use the arrow keys for 10 ms steps. Hold Shift for 1 ms. The − and + buttons move by 100 ms. Enter `0.75` or `750ms` to set the target, or `+100ms` for a relative change. Press Home on the ruler to reset trim. The readout above the meter shows the applied delay.
 
 | What you see | What to do |
 | --- | --- |
