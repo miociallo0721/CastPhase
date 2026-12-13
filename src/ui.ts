@@ -95,7 +95,7 @@ function render(d: any) {
   if (sources.length > d.sources.length) {
     el("error").removeAttribute("data-note");
     el("error").textContent = t(
-      "Reopen CastPhase on the disconnected tab|请在断开的标签页重新授权|切断したタブで再接続してください",
+      "Source disconnected. Reopen CastPhase on that tab.|来源已断开，请在原标签页重新授权。|切断されました。元のタブで再接続してください。",
     );
   }
   current = d;

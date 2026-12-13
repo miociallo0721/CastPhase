@@ -770,7 +770,7 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
         if (sources.length > d.sources.length) {
           el2("error").removeAttribute("data-note");
           el2("error").textContent = t(
-            "Reopen CastPhase on the disconnected tab|\u8BF7\u5728\u65AD\u5F00\u7684\u6807\u7B7E\u9875\u91CD\u65B0\u6388\u6743|\u5207\u65AD\u3057\u305F\u30BF\u30D6\u3067\u518D\u63A5\u7D9A\u3057\u3066\u304F\u3060\u3055\u3044"
+            "Source disconnected. Reopen CastPhase on that tab.|\u6765\u6E90\u5DF2\u65AD\u5F00\uFF0C\u8BF7\u5728\u539F\u6807\u7B7E\u9875\u91CD\u65B0\u6388\u6743\u3002|\u5207\u65AD\u3055\u308C\u307E\u3057\u305F\u3002\u5143\u306E\u30BF\u30D6\u3067\u518D\u63A5\u7D9A\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
           );
         }
         current = d;

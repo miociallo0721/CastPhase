@@ -41,6 +41,10 @@ The first audio run still said verifying at the raw check. The initial freeze te
 
 The tightened local visual test passed. It held 800 ms, returned inconclusive during the freeze, then locked 6.747 s after motion resumed. A worker sample at initial lock was 3.2 ms.
 
+[The stricter run](https://github.com/miociallo0721/CastPhase/actions/runs/49070845981) on `028719a` also passed five jobs. Recovery from a frozen picture took 5.599 s. The 750 ms bilingual case applied 719.67 ms and the controls fixture applied 750.67 ms. Raw reverse offsets were +95.5 ms for audio and +100 ms for picture. The first compensated readings were 0 and +100 ms respectively. After tap acknowledgement both player results were partial with estimated zero residual at 6.099 and 9.461 s. These observations measure software state only.
+
+A separate local appearance sweep timed out awaiting a green lock after two successful locked theme snapshots. Its final reading showed 1263 ms held and 1403.17 ms tentative. The label correctly remained Holding. The appearance sweep is now a separate CI job with its original assertions. Run `npm run appearance` under Xvfb.
+
 Local Chromium had failures. Two synthetic speech runs applied 1781 and 994.33 ms instead of nominal 750 ms. In the second run, measured source clocks slipped by −498 and −294 ms against wall time. Later speech and separately scheduled controls runs timed out acquiring. Two audio reverse attempts timed out before first lock. One showed a discontinuity on both inputs and an unstable −1539.83 ms reading. These failures remain relevant even when CI passes. No accuracy assertion was relaxed. Local visual reverse playback exercised a 1300 ms request with 1658 ms retained and subsequent reacquisition. External live sites, real stream advertisements, cross-origin player frames, background tab suspension on hardware, Chrome Stable, Edge, DRM, long real-time runs and physical audio/video error are unverified.
 
 ## Reproduction
