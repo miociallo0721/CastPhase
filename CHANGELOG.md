@@ -25,3 +25,9 @@ Guided pairing, commentary selection on the second connection, two-source swap, 
 - Add experimental voice-band and background sliders, stereo-to-mono background verification and short-window timing votes.
 - Request a viewport-sized delayed picture with selectable ceilings, bounded dynamic buffering and optional hardware preference.
 - Expand regression and simulated endurance tests. See [results and limitations](docs/CONTINUITY.md).
+
+## 0.11.1 · Seek recovery
+
+- Account for extra player delay after automatic rewind and yield to user playback changes.
+- Reject stale capture evidence and verify difficult mono backgrounds across multiple short windows.
+- Check playback speed restoration, raw offset and compensated residual separately in the reverse browser test.

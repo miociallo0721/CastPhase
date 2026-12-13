@@ -2,7 +2,7 @@
 
 **Your screen. Your commentary. In sync.**
 
-English · [简体中文](README.zh-CN.md) · [Download 0.11.0 prerelease](https://github.com/miociallo0721/CastPhase/raw/main/release/CastPhase.zip) · [Demo](assets/demo.gif)
+English · [简体中文](README.zh-CN.md) · [Download 0.11.1 prerelease](https://github.com/miociallo0721/CastPhase/raw/main/release/CastPhase.zip) · [Demo](assets/demo.gif)
 
 Watch a race on one site and listen to commentary from another. CastPhase uses the engine sounds, crowd reactions or game effects shared by both broadcasts to estimate their timing difference. The commentators can speak different languages.
 
@@ -38,10 +38,12 @@ In Signature, blue marks the reference and pink marks commentary. The lock label
 
 ## When the picture is ahead
 
-[0.11.0 browser results and limitations](docs/CONTINUITY.md)
+[0.11.1 browser results and limitations](docs/CONTINUITY.md)
 
 
 **Align once** slows a normal-speed player to 0.95× for small gaps up to 650 ms. For larger gaps it rewinds within the available range or briefly pauses and resumes. The extension checks for live catch-up and measures again. To allow automatic corrections, opt in under **Picture options** before connecting the first tab or choose **Auto this session** when a lag appears. This applies to a single commentary source. Stop adjustment cancels temporary rate changes or pauses. Completed seeks remain in effect.
+
+After an automatic rewind at normal speed (including **Align once**), CastPhase may briefly use 1.05× to recover an extra 100–600 ms of player delay. An explicit rewind leaves the speed alone. Changing the speed yourself takes priority.
 
 For players without usable controls, enable video capture for delayed playback under **Picture options** before connecting. When a lead is confirmed, choose **Delayed window** and watch that window. Leave the original running. The experimental window locally re-encodes tab pixels as VP8. Source requests the current physical tab size up to 3840×2160 at 60 fps. Lower ceilings are 1080p60 and 720p30. These are requests, not guaranteed output rates. The compressed queue scales with delay and stops at 384 MiB or earlier. If overloaded, reconnect with a lower ceiling. For original HDR, resolution and player controls, use native playback. Capture and decoding add latency. Black or protected video, silent audio, inaccessible players or an overloaded device may prevent alignment. CastPhase cannot bypass DRM.
 

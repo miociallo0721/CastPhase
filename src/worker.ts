@@ -21,7 +21,16 @@ self.onmessage = ({ data: d }) => {
         if (id === d.ref) continue;
         // The stereo difference removes a centered commentator independently
         // of language or speaking volume. Prefer it whenever it verifies.
+        // Missing tracks must never repeatedly vote with an unchanged history.
+        const audioFresh = Math.min(r.a.last, b.a.last) >= d.tick * 5 - 25;
+        const visualFresh =
+          Math.min(
+            [...r.v.keys()].at(-1) ?? -100,
+            [...b.v.keys()].at(-1) ?? -100,
+          ) >=
+          d.tick - 5;
         const side =
+          audioFresh &&
           d.mode !== "video" &&
           r.side &&
           b.side &&
@@ -34,7 +43,7 @@ self.onmessage = ({ data: d }) => {
             ? consensus(r.side, b.side, side)
             : undefined;
         const match =
-          d.mode === "video"
+          !audioFresh || d.mode === "video"
             ? undefined
             : side?.valid
               ? side
@@ -42,7 +51,7 @@ self.onmessage = ({ data: d }) => {
         // One feed can be mono while only the other carries a centered presenter.
         let best = match,
           method = side?.valid || verified ? "side" : "masked";
-        if (d.mode !== "video" && !best?.valid) {
+        if (audioFresh && d.mode !== "video" && !best?.valid) {
           for (const [x, y] of [
             [r.side, b.a],
             [r.a, b.side],
@@ -57,9 +66,26 @@ self.onmessage = ({ data: d }) => {
             }
           }
         }
+        if (
+          audioFresh &&
+          d.mode !== "video" &&
+          !best?.valid &&
+          !r.side &&
+          !b.side
+        ) {
+          // With no stereo difference, require continuous broadband texture on
+          // both sides before trying the same short-window corroboration.
+          if (match?.beds.every((x) => x.textured >= 80 && x.floor > 0.01)) {
+            const local = consensus(r.a, b.a, match);
+            if (local && local.shortWindows >= 24) {
+              best = local;
+              method = "broadband";
+            }
+          }
+        }
         const audio = best ? { ...best, method } : undefined;
         let video =
-          d.mode === "audio"
+          !visualFresh || d.mode === "audio"
             ? undefined
             : search(
                 r.v,
@@ -74,6 +100,7 @@ self.onmessage = ({ data: d }) => {
         // Pool motion into a second grid for jittery or throttled tab captures.
         // Keep only observed motion, never interpolate through missing footage.
         if (
+          visualFresh &&
           d.mode !== "audio" &&
           (!video?.valid || video.score <= 0.31 || video.margin <= 0.14)
         ) {
@@ -101,7 +128,11 @@ self.onmessage = ({ data: d }) => {
         const timing =
           ms === undefined
             ? undefined
-            : b.line.update(b.a.last / 50, ms, audio?.valid ? 20 : 110);
+            : b.line.update(
+                audio?.valid ? b.a.last / 50 : d.tick / 10,
+                ms,
+                audio?.valid ? 20 : 110,
+              );
         if (!timing) b.line.points = [];
         self.postMessage({
           generation: d.generation,

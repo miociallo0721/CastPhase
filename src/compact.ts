@@ -44,7 +44,7 @@ export function compact(t: Translate, call: Send) {
   toggle("prefsButton", "prefs");
   add.insertAdjacentHTML(
     "afterend",
-    `<details id="optional"><summary>${t("Picture options|画面选项|映像オプション")}</summary><label><input type="checkbox" id="control">${t("Allow rewind, pause or slowdown this session|本次允许自动回退、暂停或减速|今回は巻き戻し・一時停止・減速を許可")}</label><label><input type="checkbox" id="hd">${t("Capture for delayed viewing|捕获画面供延迟窗口使用|遅延表示用に映像を取得")}</label><label id="qualityLabel" hidden>${t("Capture limit|捕获上限|取得上限")} <select id="quality"><option value="source">${t("Source|原画面|元映像")} · 4K 60</option><option value="hd">1080p 60</option><option value="economy">720p 30</option></select></label></details>
+    `<details id="optional"><summary>${t("Picture options|画面选项|映像オプション")}</summary><label><input type="checkbox" id="control">${t("Allow rewind, pause and 0.95–1.05× this session|本次允许回退、暂停和 0.95–1.05 倍速|今回は巻き戻し・一時停止・0.95〜1.05倍速を許可")}</label><label><input type="checkbox" id="hd">${t("Capture for delayed viewing|捕获画面供延迟窗口使用|遅延表示用に映像を取得")}</label><label id="qualityLabel" hidden>${t("Capture limit|捕获上限|取得上限")} <select id="quality"><option value="source">${t("Source|原画面|元映像")} · 4K 60</option><option value="hd">1080p 60</option><option value="economy">720p 30</option></select></label></details>
  <div id="quick" hidden>
  <div class="row"><strong id="health" role="status"></strong><i></i><button id="expand" aria-controls="syncDetails" aria-expanded="false">${t("Sync details|同步详情|同期の詳細")}${icon("M6 9l6 6 6-6")}</button></div>
  <section id="pair"><div>${screen}<div><small>${t("Picture|画面|映像")}</small><div id="picture"></div></div></div>
@@ -222,7 +222,10 @@ export function recovery(t: Translate, call: Send) {
         ((v.playing ? v.delay : v.delay - v.queued) / 1000).toFixed(2) +
         " s"
       : busy
-        ? t(phases[c.phase]) + (remaining > 0 ? " · " + remaining + " s" : "")
+        ? (c.recovery
+            ? t("Recovering seek delay|补偿回退耗时|シーク遅延を補正中")
+            : t(phases[c.phase])) +
+          (remaining > 0 ? " · " + remaining + " s" : "")
         : late
           ? t("Picture ahead|画面超前|映像が先行") +
             " " +
@@ -233,6 +236,11 @@ export function recovery(t: Translate, call: Send) {
             ? t("Auto picture control on|画面自动调整已开启|映像の自動調整オン")
             : t("Picture control|画面控制|映像の調整");
     box.querySelector("aside")!.textContent = [
+      late && !busy && !v
+        ? t(
+            "Auto · rewind, pause or 0.95–1.05×|自动调整 · 回退、暂停或 0.95–1.05 倍速|自動 · 巻き戻し、一時停止または 0.95〜1.05 倍速",
+          )
+        : "",
       !busy && phases[c.phase] ? t(phases[c.phase]) : "",
       c.rewind != null ? "DVR " + c.rewind.toFixed(1) + " s" : "",
       c.encrypted ? "EME" : "",

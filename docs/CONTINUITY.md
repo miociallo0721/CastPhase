@@ -1,3 +1,16 @@
+# CastPhase 0.11.1 · Seek recovery
+
+Linux, Chromium 160.0.8195.19 with the packaged extension loaded unpacked. Two local tabs played generated WebM. Each reverse test opens the local delayed viewer, verifies decoded pixels, returns to the original player, realigns it, checks 1× playback and introduces a second discontinuity to test pause and resume.
+
+| Signal used to match | Initial estimated offset | Raw estimate after reacquisition | Estimated residual after audio delay |
+| --- | ---: | ---: | ---: |
+| Audio | −1996.5 ms | +18.83 ms | 0 ms |
+| Visual | −1400 ms | +100 ms | 0 ms |
+
+These are individual readings, one run per mode. A positive value means commentary leads. Both runs reported seek recovery. Raw offset and compensated residual are separate samples, each required to be under 160 ms in magnitude. A zero reading is an internal estimate at the matcher's resolution. There was no external measurement of speaker-to-display latency. The nominal 1.2 s jump uses sequential player seeks, with variable stalls and scheduling, so it cannot serve as ground truth for precision.
+
+The previous +300 ms raw failure remains documented below. An earlier audio-only attempt timed out acquiring a match before the mono fallback was added. In a simulated worker test, mono noise with controlled sample slips returned −279.33 ms for −280 ms. Synthetic noise does not establish performance on unrelated real broadcasts. Interruption, rate override and cancellation during recovery were tested with a simulated player. Reproduce with `npm test`, `npm run reverse` and `VISUAL=1 npm run reverse` in the [browser test environment](../CONTRIBUTING.md). No third-party live site, DRM, Edge or prolonged live viewing was verified for this patch.
+
 # CastPhase 0.11.0 · Verification and scope
 
 This prerelease keeps the original player's picture whenever native control works. It makes no HDR, frame-rate, speech-isolation or unattended live-event guarantee.

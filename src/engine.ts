@@ -183,11 +183,14 @@ function runWorker() {
       busy = false;
       return;
     }
-    if (d.generation !== generation) return;
+    if (d.generation !== generation || Date.now() - workerStarted > 3000)
+      return;
     const c = channels.get(d.id);
     if (!c || c.s.id === ref) return;
     const { s, continuity } = c;
     const now = Date.now();
+    if (correction.running || s.interrupted || channels.get(ref)?.s.interrupted)
+      return;
     if (s.check?.pending) {
       if (d.stable && now - s.check.start >= (d.audio?.valid ? 3000 : 5000)) {
         const residual = d.ms + (relay?.playing ? relay.delay : 0) - s.applied;
@@ -195,8 +198,6 @@ function runWorker() {
       }
       return;
     }
-    if (correction.running || s.interrupted || channels.get(ref)?.s.interrupted)
-      return;
     const valid = continuity.accept(
       now,
       d.stable && !d.conflict ? d.ms : undefined,
@@ -480,7 +481,7 @@ setInterval(() => {
     busy = true;
     workerStarted = now;
     last = performance.now();
-    worker.postMessage({ ref, mode, generation });
+    worker.postMessage({ ref, mode, generation, tick: visualTick });
   }
 }, 100);
 async function command(d: any) {

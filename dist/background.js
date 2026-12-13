@@ -29,7 +29,12 @@
       return { phase: "idle" };
     }
     if (action === "poll")
-      return job?.key === key ? { phase: job.phase, until: job.until } : { phase: "lost" };
+      return job?.key === key ? {
+        phase: job.phase,
+        until: job.until,
+        retainedMs: job.retainedMs,
+        recovery: job.recovery
+      } : { phase: "lost" };
     const media = Array.from(
       document.querySelectorAll("video,audio")
     ).filter((e) => !e.paused && !e.ended && e.readyState >= 2);
@@ -63,7 +68,7 @@
     if (method === "slow" && (seconds > 1 || rate !== 1))
       return { phase: "noRate", ...caps };
     const duration = method === "slow" ? seconds * 2e4 : method === "pause" ? seconds * 1e3 : 0;
-    let owned = true, changedRate = false, paused = false;
+    let owned = true, ownedRate = 0, paused = false;
     const begun = performance.now();
     const state = {
       key,
@@ -73,19 +78,42 @@
     };
     world.castPhaseTask = state;
     const restore = () => {
-      if (changedRate && el.playbackRate === 0.95) el.playbackRate = rate;
-      changedRate = false;
+      if (ownedRate && el.playbackRate === ownedRate) el.playbackRate = rate;
+      ownedRate = 0;
       if (paused && el.paused && el.isConnected)
         el.play().catch(() => {
           state.phase = "resume";
         });
       paused = false;
     };
-    let timer = 0;
+    let timer = 0, recoveryEnd = 0;
+    let userChanged = false, seenSeek = false;
+    const onSeeking = () => {
+      if (seenSeek) userChanged = true;
+      seenSeek = true;
+      if (recoveryEnd) finish("interrupted");
+    };
+    const changed = () => {
+      userChanged = true;
+      if (recoveryEnd) finish("interrupted");
+    };
+    if (method === "seek") {
+      el.addEventListener("pause", changed);
+      el.addEventListener("ratechange", onRate);
+    }
+    function onRate() {
+      if (el.playbackRate !== ownedRate) changed();
+    }
+    el.addEventListener("seeking", onSeeking);
     function finish(result) {
       if (!owned) return;
       owned = false;
       clearInterval(timer);
+      el.removeEventListener("seeking", onSeeking);
+      el.removeEventListener("pause", changed);
+      el.removeEventListener("ratechange", onRate);
+      state.stop = () => {
+      };
       state.phase = result;
       restore();
     }
@@ -96,7 +124,7 @@
         paused = true;
       } else if (method === "slow") {
         el.playbackRate = 0.95;
-        changedRate = true;
+        ownedRate = 0.95;
       } else {
         finish("unavailable");
         return { phase: state.phase };
@@ -119,6 +147,10 @@
         finish("interrupted");
         return;
       }
+      if (recoveryEnd && (el.paused || el.seeking || el.playbackRate !== ownedRate || el.readyState < 2)) {
+        finish("interrupted");
+        return;
+      }
       if (elapsed >= duration && state.phase !== "verify") {
         state.phase = "verify";
         restore();
@@ -126,6 +158,25 @@
       if (elapsed < duration + 2100) return;
       if (el.seeking && elapsed < duration + 6e3) return;
       const retained = (start + elapsed / 1e3 * rate - el.currentTime) / rate;
+      state.retainedMs = Math.round(retained * 1e3);
+      const excess = retained - seconds;
+      if (recoveryEnd) {
+        if (elapsed < recoveryEnd && excess > 0.04) return;
+      } else if (!userChanged && action === "auto" && method === "seek" && rate === 1 && el.playbackRate === rate && !el.paused && !el.seeking && el.readyState >= 3 && excess > 0.1 && excess <= 0.6) {
+        try {
+          el.playbackRate = 1.05;
+          if (el.playbackRate === 1.05) {
+            ownedRate = 1.05;
+            state.recovery = true;
+            recoveryEnd = elapsed + Math.min(11e3, (excess - 0.04) * 2e4);
+            state.until = Date.now() + recoveryEnd - elapsed;
+            return;
+          }
+        } catch {
+          finish("noRate");
+          return;
+        }
+      }
       finish(
         el.paused || el.seeking ? "interrupted" : retained < seconds * 0.55 ? "caught" : "done"
       );

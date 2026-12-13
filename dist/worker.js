@@ -304,11 +304,16 @@
           if (r)
             for (const [id, b] of tracks) {
               if (id === d.ref) continue;
-              const side = d.mode !== "video" && r.side && b.side && r.side.last === r.a.last && b.side.last === b.a.last ? estimate(r.side, b.side) : void 0;
+              const audioFresh = Math.min(r.a.last, b.a.last) >= d.tick * 5 - 25;
+              const visualFresh = Math.min(
+                [...r.v.keys()].at(-1) ?? -100,
+                [...b.v.keys()].at(-1) ?? -100
+              ) >= d.tick - 5;
+              const side = audioFresh && d.mode !== "video" && r.side && b.side && r.side.last === r.a.last && b.side.last === b.a.last ? estimate(r.side, b.side) : void 0;
               const verified = side && !side.valid && r.side && b.side ? consensus(r.side, b.side, side) : void 0;
-              const match = d.mode === "video" ? void 0 : side?.valid ? side : verified ?? estimate(r.a, b.a);
+              const match = !audioFresh || d.mode === "video" ? void 0 : side?.valid ? side : verified ?? estimate(r.a, b.a);
               let best = match, method = side?.valid || verified ? "side" : "masked";
-              if (d.mode !== "video" && !best?.valid) {
+              if (audioFresh && d.mode !== "video" && !best?.valid) {
                 for (const [x, y] of [
                   [r.side, b.a],
                   [r.a, b.side]
@@ -323,8 +328,17 @@
                   }
                 }
               }
+              if (audioFresh && d.mode !== "video" && !best?.valid && !r.side && !b.side) {
+                if (match?.beds.every((x) => x.textured >= 80 && x.floor > 0.01)) {
+                  const local = consensus(r.a, b.a, match);
+                  if (local && local.shortWindows >= 24) {
+                    best = local;
+                    method = "broadband";
+                  }
+                }
+              }
               const audio = best ? { ...best, method } : void 0;
-              let video = d.mode === "audio" ? void 0 : search(
+              let video = !visualFresh || d.mode === "audio" ? void 0 : search(
                 r.v,
                 b.v,
                 Math.min(
@@ -334,7 +348,7 @@
                 1800,
                 45
               );
-              if (d.mode !== "audio" && (!video?.valid || video.score <= 0.31 || video.margin <= 0.14)) {
+              if (visualFresh && d.mode !== "audio" && (!video?.valid || video.score <= 0.31 || video.margin <= 0.14)) {
                 const end = Math.min(
                   [...r.coarse.keys()].at(-1) ?? 0,
                   [...b.coarse.keys()].at(-1) ?? 0
@@ -346,7 +360,11 @@
               const visual = video?.valid && video.score > 0.31 && video.margin > 0.14 ? video : void 0;
               const conflict = visual && audio?.valid && Math.abs(visual.lag * 100 - audio.ms) > 300;
               const ms = conflict ? void 0 : audio?.valid ? audio.ms : visual ? visual.lag * 100 : void 0;
-              const timing = ms === void 0 ? void 0 : b.line.update(b.a.last / 50, ms, audio?.valid ? 20 : 110);
+              const timing = ms === void 0 ? void 0 : b.line.update(
+                audio?.valid ? b.a.last / 50 : d.tick / 10,
+                ms,
+                audio?.valid ? 20 : 110
+              );
               if (!timing) b.line.points = [];
               self.postMessage({
                 generation: d.generation,

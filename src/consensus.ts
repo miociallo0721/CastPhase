@@ -1,5 +1,5 @@
 import type { Track, estimate } from "./dsp";
-// Independent short windows on the stereo difference tolerate local clock slips.
+// Independent short windows tolerate local clock slips.
 // Require distinctive broadband material and reject isolated or periodic peaks.
 export function consensus(a: Track, b: Track, m: ReturnType<typeof estimate>) {
   if (

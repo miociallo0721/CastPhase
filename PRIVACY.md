@@ -1,4 +1,4 @@
-# CastPhase privacy policy · 0.11.0
+# CastPhase privacy policy · 0.11.1
 
 The extension has no network service, accounts, analytics, ad SDK, cookies or telemetry. Websites you choose continue their own network activity. The extension receives the whole audio mix of each tab you explicitly connect, including alerts. Optional video includes everything rendered inside that tab. Avoid navigating captured tabs to private material. Capture may survive navigation. Release the tab first.
 

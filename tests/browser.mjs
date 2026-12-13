@@ -276,6 +276,11 @@ try {
       await panel.innerText("#error"),
     );
     await wait((d) => d.correction.phase === "done");
+    assert.equal(
+      await pic.evaluate(() => document.querySelector("video").playbackRate),
+      1,
+    );
+    console.log("retained", (await send("get")).correction);
     const compensated = await wait(
       (d) =>
         d.sources[1].stable &&

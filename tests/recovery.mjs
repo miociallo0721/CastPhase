@@ -1,0 +1,129 @@
+import assert from "node:assert/strict";
+import { buildSync } from "esbuild";
+import { runInNewContext } from "node:vm";
+const bundle = (name) =>
+  buildSync({
+    entryPoints: ["src/" + name + ".ts"],
+    write: false,
+    bundle: true,
+    globalName: "entry",
+  }).outputFiles[0].text;
+const native = bundle("native");
+function exercise(action, stall, interrupt) {
+  const video = Object.assign(new EventTarget(), {
+    tagName: "VIDEO",
+    playbackRate: 1,
+    paused: false,
+    ended: false,
+    isConnected: true,
+    seeking: false,
+    readyState: 4,
+    currentTime: 10,
+    seekable: { length: 1, start: () => 0, end: () => 60 },
+  });
+  let now = 0,
+    timer;
+  const world = {
+    window: {
+      setInterval: (f) => {
+        timer = f;
+        return 1;
+      },
+    },
+    performance: { now: () => now },
+    clearInterval: () => (timer = undefined),
+    document: { querySelectorAll: () => [video] },
+  };
+  runInNewContext(native, world);
+  const run = (cmd) => world.entry.controlPlayer(cmd, "id", 1);
+  const advance = () => {
+    now += 100;
+    if (now > stall) video.currentTime += video.playbackRate * 0.1;
+    timer?.();
+  };
+  assert.equal(run(action).phase, "seek");
+  while (now < 2200) advance();
+  if (action === "seek" || stall > 600 || stall < 100) {
+    assert.equal(video.playbackRate, 1);
+    assert.equal(run("poll").phase, "done");
+    return;
+  }
+  assert.equal(video.playbackRate, 1.05);
+  assert(run("poll").recovery);
+  if (interrupt === "cancel") run("cancel");
+  if (interrupt === "rate") video.playbackRate = 1.25;
+  if (interrupt === "seek") video.dispatchEvent(new Event("seeking"));
+  while (timer && now < 15000) advance();
+  assert(!timer);
+  assert.equal(video.playbackRate, interrupt === "rate" ? 1.25 : 1);
+  if (!interrupt) {
+    const state = run("poll");
+    assert.equal(state.phase, "done");
+    assert(Math.abs(state.retainedMs - 1000) < 60);
+  }
+}
+for (const interruption of [undefined, "cancel", "rate", "seek"])
+  exercise("auto", 300, interruption);
+exercise("auto", 0);
+exercise("auto", 900);
+exercise("seek", 300);
+const results = [],
+  self = {
+    postMessage: (m) => {
+      if (m.id) results.push(m);
+    },
+  };
+runInNewContext(bundle("worker"), { self, performance });
+const send = (data) => self.onmessage({ data });
+for (let t = 0; t < 90; t++) {
+  const v = Float32Array.from(
+    { length: 144 },
+    (_, i) => Math.sin((i + 1) * (t + 1) * 1.739) / 8.5,
+  );
+  for (const id of [1, 2]) send({ id, t, v });
+  if ([70, 80, 89].includes(t)) send({ ref: 1, tick: t, mode: "video" });
+}
+assert(results.at(-1).stable);
+send({ ref: 1, tick: 110, mode: "video" });
+assert(!results.at(-1).stable);
+assert.equal(results.at(-1).ms, undefined);
+console.log(
+  "Simulated seek recovery, cancellation and stale picture rejection passed",
+);
+// Two mono inputs with a 280 ms offset and deterministic short sample slips.
+send({ reset: true });
+let seed = 7;
+function rand() {
+  seed = (seed * 16807) % 2147483647;
+  return seed / 2147483647 - 0.5;
+}
+const side = new Float32Array(120);
+for (let i = 0; i < 230; i++) {
+  const pcm = Float32Array.from({ length: 120 }, rand);
+  send({ id: 1, t: i, p: pcm, side });
+  send({
+    id: 2,
+    t: i + 14,
+    p: pcm.map((_, j) => pcm[(j + (i % 9)) % 120]),
+    side,
+  });
+  if (i === 205 || i === 220)
+    send({ ref: 1, tick: Math.round(i / 5), mode: "audio" });
+}
+const local = results.at(-1);
+assert(local.stable && Math.abs(local.ms + 280) < 2);
+assert.equal(local.audio.method, "broadband");
+send({ ref: 1, tick: 60, mode: "audio" });
+assert.equal(results.at(-1).ms, undefined);
+console.log("Mono slips and stale audio rejection passed", local.ms);
+// Full-spectrum energy alone must never be a reason to lock.
+send({ reset: true });
+for (let i = 0; i < 400; i++) {
+  for (const id of [1, 2])
+    send({ id, t: i, p: Float32Array.from({ length: 120 }, rand), side });
+  if (i >= 200 && i % 25 === 0) {
+    send({ ref: 1, tick: i / 5, mode: "audio" });
+    assert.equal(results.at(-1).ms, undefined);
+  }
+}
+console.log("Independent mono noise rejected");

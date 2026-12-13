@@ -347,7 +347,9 @@ function render(d: any) {
             ? t("No steady background · |未检测到持续背景 · |環境音不足 · ")
             : ["side", "cross"].includes(s.audio?.method)
               ? t("Center removed · |已消除居中声 · |中央音除去 · ")
-              : t("Background mask · |背景声筛选 · |環境音抽出 · ")) +
+              : s.audio?.method === "broadband"
+                ? t("Broadband agreement · |宽频背景一致 · |広帯域一致 · ")
+                : t("Background mask · |背景声筛选 · |環境音抽出 · ")) +
         t("Estimate|估算|推定") +
         " " +
         (s.ms?.toFixed(1) ?? "—") +
