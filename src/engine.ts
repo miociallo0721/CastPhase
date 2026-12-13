@@ -25,9 +25,15 @@ function pictureDelay() {
   return relay?.playing ? relay.stats.measured : 0;
 }
 function stalledPicture() {
-  return !!relay?.playing && Date.now() - relay.stats.renderedAt > 1000;
+  return !!relay?.playing && relay.holdAudio;
 }
+let pictureHeld = false;
 function notify() {
+  const hold = !!relay?.holdAudio;
+  if (hold !== pictureHeld) {
+    pictureHeld = hold;
+    routeAll();
+  }
   const now = Date.now();
   correction.expire(now);
   const sources = Array.from(channels.values(), (c) => c.s);
@@ -102,6 +108,7 @@ let relay: Relay | undefined,
 function endViewer(reason = "") {
   relay?.close(reason);
   relay = undefined;
+  pictureHeld = false;
   videoError = reason;
   routeAll();
 }
@@ -159,6 +166,7 @@ function routeAll() {
   const solo = [...channels.values()].some((c) => c.s.solo);
   for (const { s, gain, pan, line } of channels.values()) {
     const audible =
+      !pictureHeld &&
       !s.mute &&
       (solo
         ? s.solo

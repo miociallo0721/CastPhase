@@ -271,7 +271,8 @@
           if (!this.verifying || id !== this.id || !Number.isFinite(ms)) return;
           if (ms < -80) {
             this.status.result = "insufficient";
-            this.blocked = true;
+            this.status.residual = ms - applied;
+            this.blocked = !this.allowed || this.attempts >= 2 || this.status.measurement === "caught" || this.status.measurement === "external";
           } else if (settled) {
             this.status.residual = ms - applied;
             if (Math.abs(ms - applied) > limit) {
@@ -487,6 +488,9 @@
         // Keep the last acknowledged tap until the decoder actually presents
         // a frame for the new delay. Initial buffering has no previous tap.
         outputDelay = 0;
+        get holdAudio() {
+          return this.outputDelay > 0 && (!this.playing || Date.now() - this.stats.renderedAt > 1e3);
+        }
         surplusSince = 0;
         lastObservation = 0;
         pending = false;
@@ -685,9 +689,15 @@
         return relay?.playing ? relay.stats.measured : 0;
       }
       function stalledPicture() {
-        return !!relay?.playing && Date.now() - relay.stats.renderedAt > 1e3;
+        return !!relay?.playing && relay.holdAudio;
       }
+      var pictureHeld = false;
       function notify() {
+        const hold = !!relay?.holdAudio;
+        if (hold !== pictureHeld) {
+          pictureHeld = hold;
+          routeAll();
+        }
         const now = Date.now();
         correction.expire(now);
         const sources = Array.from(channels.values(), (c) => c.s);
@@ -739,6 +749,7 @@
       function endViewer(reason = "") {
         relay?.close(reason);
         relay = void 0;
+        pictureHeld = false;
         videoError = reason;
         routeAll();
       }
@@ -780,7 +791,7 @@
       function routeAll() {
         const solo = [...channels.values()].some((c) => c.s.solo);
         for (const { s, gain, pan, line } of channels.values()) {
-          const audible = !s.mute && (solo ? s.solo : route === "mix" || route === "monitor" === (s.id === ref));
+          const audible = !pictureHeld && !s.mute && (solo ? s.solo : route === "mix" || route === "monitor" === (s.id === ref));
           gain.gain.setTargetAtTime(
             audible ? masterVolume * s.volume * (s.normalize ? s.factor ?? 1 : 1) : 0,
             ctx.currentTime,

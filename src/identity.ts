@@ -23,8 +23,11 @@ export function markPicture(bits: number[], id: string, alternate: boolean) {
   tile.height = 32;
   tile.style.cssText =
     "all:initial!important;position:fixed!important;left:0!important;top:0!important;width:128px!important;height:32px!important;pointer-events:none!important;z-index:2147483647!important";
-  const x = alternate ? Math.max(0, innerWidth - 136) : 0;
-  const y = alternate ? Math.max(0, innerHeight - 48) : 0;
+  const x = Math.max(0, Math.floor((innerWidth - 128) / 2));
+  const y = Math.max(
+    0,
+    Math.floor((innerHeight - 32) * (alternate ? 0.72 : 0.28)),
+  );
   tile.style.setProperty("left", x + "px", "important");
   tile.style.setProperty("top", y + "px", "important");
   const g = tile.getContext("2d")!;
@@ -32,7 +35,10 @@ export function markPicture(bits: number[], id: string, alternate: boolean) {
     g.fillStyle = bit ? "white" : "black";
     g.fillRect((i % 16) * 8, Math.floor(i / 16) * 8, 8, 8);
   });
+  tile.popover = "manual";
   (document.fullscreenElement ?? document.documentElement).append(tile);
+  tile.showPopover();
   setTimeout(() => tile.remove(), 2500);
-  return [innerWidth, innerHeight, x, y];
+  const rect = tile.getBoundingClientRect();
+  return [innerWidth, innerHeight, rect.x, rect.y, rect.width, rect.height];
 }

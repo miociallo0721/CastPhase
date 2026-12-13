@@ -142,6 +142,9 @@
         // Keep the last acknowledged tap until the decoder actually presents
         // a frame for the new delay. Initial buffering has no previous tap.
         outputDelay = 0;
+        get holdAudio() {
+          return this.outputDelay > 0 && (!this.playing || Date.now() - this.stats.renderedAt > 1e3);
+        }
         surplusSince = 0;
         lastObservation = 0;
         pending = false;
@@ -497,19 +500,22 @@
       async function checkTab(video, alternate = false) {
         const proof = await chrome.runtime.sendMessage({ to: "identify", alternate });
         if (!proof?.size) return false;
-        const [w, h, x, y] = proof.size;
+        const [w, h, x, y, width, height] = proof.size;
         const canvas2 = document.createElement("canvas");
         canvas2.width = 16;
         canvas2.height = 4;
         const read = canvas2.getContext("2d", { willReadFrequently: true });
         read.imageSmoothingEnabled = false;
-        const sample = () => {
+        const sample = (fit = false) => {
+          const vw = video.videoWidth, vh = video.videoHeight;
+          const scale = Math.min(vw / w, vh / h);
+          const sx = fit ? scale : vw / w, sy = fit ? scale : vh / h;
           read.drawImage(
             video,
-            x * video.videoWidth / w,
-            y * video.videoHeight / h,
-            128 * video.videoWidth / w,
-            32 * video.videoHeight / h,
+            x * sx + (vw - w * sx) / 2,
+            y * sy + (vh - h * sy) / 2,
+            width * sx,
+            height * sy,
             0,
             0,
             16,
@@ -520,7 +526,7 @@
         let found = false;
         try {
           for (let i = 0; i < 30 && !ended; i++) {
-            if (sample()) {
+            if (sample() || sample(true)) {
               found = true;
               break;
             }
@@ -533,7 +539,7 @@
         if (!found) return alternate ? false : checkTab(video, true);
         for (let i = 0; i < 20 && !ended; i++) {
           await new Promise((resolve) => setTimeout(resolve, 60));
-          if (!sample()) return true;
+          if (!sample() && !sample(true)) return true;
         }
         return false;
       }

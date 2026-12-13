@@ -14,6 +14,12 @@ export class Relay {
   // Keep the last acknowledged tap until the decoder actually presents
   // a frame for the new delay. Initial buffering has no previous tap.
   outputDelay = 0;
+  get holdAudio() {
+    return (
+      this.outputDelay > 0 &&
+      (!this.playing || Date.now() - this.stats.renderedAt > 1000)
+    );
+  }
   private surplusSince = 0;
   private lastObservation = 0;
   private pending = false;

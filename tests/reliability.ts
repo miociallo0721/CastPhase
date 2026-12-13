@@ -222,6 +222,25 @@ async function testCorrection() {
   let time = now();
   Date.now = () => time;
   try {
+    c.consider(1, 2, -1000);
+    await new Promise((r) => setTimeout(r, 1));
+    phase = "done";
+    await c.poll();
+    c.observe(2, -240, 0, true, 80);
+    assert(!c.suspended);
+    c.consider(1, 2, -240);
+    assert(!c.running);
+    time += 7000;
+    phase = "seek";
+    c.consider(1, 2, -240);
+    await new Promise((r) => setTimeout(r, 1));
+    assert.equal(c.status.requestedMs, 240);
+    phase = "done";
+    await c.poll();
+    c.observe(2, -120, 0, true, 80);
+    assert(c.suspended);
+    c.cancel();
+    c.allowed = true;
     for (let i = 0; i < 2; i++) {
       phase = "seek";
       c.consider(1, 2, -500);
@@ -308,16 +327,22 @@ async function testVideoGrowth() {
     relay.follow(1700);
     await wait(() => extension > 1700);
     assert(!relay.playing);
+    assert(relay.holdAudio);
     assert.equal(relay.outputDelay, 1200);
     frame(1200);
     await new Promise((resolve) => setTimeout(resolve, 15));
     assert(!relay.playing);
+    assert(relay.holdAudio);
     assert.equal(relay.outputDelay, 1200);
     frame(1200);
     frame(extension);
     await wait(() => relay.playing);
     assert.equal(relay.stats.measured, extension);
     assert.equal(started, 2);
+    assert(!relay.holdAudio);
+    relay.stats.renderedAt -= 1100;
+    assert(relay.holdAudio);
+    relay.stats.renderedAt = Date.now();
     assert.equal(relay.outputDelay, extension);
     const previous = extension;
     for (let i = 1; i <= 15; i++) relay.follow(600, i * 1000);

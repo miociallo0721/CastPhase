@@ -45,7 +45,13 @@ export class Correction {
     if (!this.verifying || id !== this.id || !Number.isFinite(ms)) return;
     if (ms < -80) {
       this.status.result = "insufficient";
-      this.blocked = true;
+      this.status.residual = ms - applied;
+      // Only an authorized loop may retry, after cooldown and a fresh match.
+      this.blocked =
+        !this.allowed ||
+        this.attempts >= 2 ||
+        this.status.measurement === "caught" ||
+        this.status.measurement === "external";
     } else if (settled) {
       this.status.residual = ms - applied;
       if (Math.abs(ms - applied) > limit) {
