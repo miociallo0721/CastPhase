@@ -36,7 +36,7 @@ If neither stream has a usable stereo difference and the primary audio match fai
 
 After a native seek, retained delay equals the predicted media position without the seek minus the observed position, divided by the starting rate. After 2.1 seconds, only automatic seeks at 1× can trigger recovery for excess delay over 100 ms through 600 ms. Recovery targets 40 ms of excess at 1.05× and schedules at most 11 seconds. Background timer throttling can extend wall time. A pause, additional seek or speed change interrupts recovery. Restore the original speed only while the player still uses the extension's rate.
 
-## Health, commands and evidence in 0.12.0
+## Health, commands and evidence
 
 The offscreen engine owns session health. A typed projection in `health.ts` computes each track once. The badge, UI and diagnostic export consume that projection. Interruption and conflict take priority. A reference interruption invalidates every commentary reading immediately. Pairing needs a healthy single input. A reference is never treated as matching evidence for itself.
 

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { estimate, Track } from "../src/dsp";
 const run = (opts: string[], input: Buffer) =>
@@ -136,14 +136,15 @@ for (const snr of [18, 6, 0, -6, -12]) {
   errors.sort((a, b) => a - b);
   rows.push({ snr, n: 8, accepted: errors.length, errors, times });
 }
+mkdirSync("artifacts/results", { recursive: true });
 writeFileSync(
   compete
-    ? "docs/duel.json"
+    ? "artifacts/results/duel.json"
     : dry
-      ? "docs/dry.json"
+      ? "artifacts/results/dry.json"
       : control
-        ? "docs/voice-only.json"
-        : "docs/speech.json",
+        ? "artifacts/results/voice-only.json"
+        : "artifacts/results/speech.json",
   JSON.stringify({ priming, rows }, null, 2),
 );
 

@@ -1,19 +1,49 @@
-# Development guide
+# Contributing to CastPhase
 
-Use Node 24, npm ci, npm run lint, npm test and npm run build. The last step uses esbuild and the system zip utility. Load dist as an unpacked extension. Reload after rebuilding. Format with npx prettier --write src tests. Keep remote scripts, persistent content permissions and raw recordings out of the extension.
+Use Node.js 24, npm, zip and unzip. Run commands from the repository root.
 
-On Linux install Chromium via npx playwright install --with-deps chromium. Install xdotool, xvfb, xauth and zip. Use an isolated display without other windows. Run xvfb-run -a -s '-screen 0 1500x1000x24' npm run browser. The test uses a temporary browser profile with sandbox disabled for the container and serves only its loopback fixture. Do not reuse it for normal browsing. Set VISUAL=1 to test video or add SLOW=1 for the challenging slow-motion case. The latter can time out. npm run speech requires espeak-ng and FFmpeg with MP3 encoding. COMPETING=1 npm test repeats the intentionally competing-signal experiment. Tests regenerate result files. Inspect all counts, including rejections.
+```sh
+npm ci
+npm run build
+npm run lint
+npm run colors
+npm test
+node tests/package.mjs
+```
 
-Use small PRs with a deterministic regression and signed ground truth. Run npm audit and review package-lock license changes. Playwright can regenerate icons and promotions with node assets/icons.mjs and node assets/promo.mjs. The CI workflow prepares a draft GitHub Release on version tags. No store publication is configured.
+Load `dist/` in Chromium developer mode. Reload the extension after rebuilding. The installable archive is `release/CastPhase.zip`. The package check compares every member with the built extension and verifies manifest versions.
 
-For background regression testing run npm run background. The default bilingual fixture shares only the bed. CONTROL=1 shares the voice and changes the bed. DUEL=1 places the same voice at a competing offset. DRY=1 removes the bed. SPEECH=1 npm run browser adds independent centered English and French TTS to a shared stereo bed and checks that the side path actually won. Avoid running CPU-intensive encoders during browser timing measurements.
+## Project layout
 
-## Appearance regression
+- `src/` contains the extension, matcher, player control and mixer. See [architecture](docs/DESIGN.md).
+- `public/` contains the manifest, HTML, styles and packaged icons. Edit source files, then rebuild `dist/`.
+- `design/tokens.mjs` generates the theme CSS. Use `node assets/icons.mjs` and `node assets/promo.mjs` to regenerate brand assets.
+- `tests/` contains deterministic fixtures, worklet simulations and Chromium integration tests. Results go to `artifacts/results/`, screenshots to `artifacts/screenshots/` and appearance audits to `artifacts/appearance/`. These directories are ignored. Review screenshots before promoting them to `assets/`.
 
-Run npm run colors to check the design tokens and regenerate docs/contrast.csv. Build before testing. Run SPEECH=1 xvfb-run -a -s '-screen 0 1500x1000x24' npm run appearance with the same Linux dependencies as the browser and speech suites. The default output is artifacts/appearance. AUDIT_DIR overrides it. The headed browser starts in a temporary profile, captures local tabs using the actual toolbar shortcut and saves both extension views. Do not interact with the test display during capture. A lock timeout fails the test.
+## Browser and media checks
 
-Modify design/tokens.mjs to change palette roles. The build emits literal sRGB values in dist/tokens.css. Culori runs only in Node. Keep the brand SVG fixed across collections. Rebuild icons with node assets/icons.mjs before building the package. Regenerate the promotional assets with node assets/promo.mjs after capturing the new console.
+On Linux, install xdotool, Xvfb, xauth, FFmpeg with MP3 encoding and espeak-ng. Install Chromium with `npx playwright install --with-deps chromium`. Use an isolated display and run timing-sensitive tests sequentially. The fixture uses a temporary profile with sandboxing disabled for container execution. Use it only for the local test pages.
 
-Run `node tests/player.mjs` for real media-element controls in Chromium. With Xvfb, xdotool and FFmpeg available, `REVERSE=1 npm run browser` exercises negative offset detection on two synthetic WebM streams. `SHOTS=1 VISUAL=1 npm run browser` also captures the six popup variants. Run browser and benchmark jobs sequentially on limited CPUs. Timing failures are meaningful and should be reported separately from player-control assertions.
+```sh
+npm run background
+node tests/player.mjs
+SPEECH=1 xvfb-run -a -s '-screen 0 1500x1000x24' npm run browser
+```
 
-For the 0.11 checks run `npm run soak` to exercise three simulated hours in the production worklet. For wall-clock testing run `LIVE_SECONDS=10800 npm run browser` on an otherwise idle machine with a display. This logs progress, synchronization state, timestamp gaps and worker time. Use `VISUAL=1 PLUS=1 INTERRUPT=1 npm run browser` to test the picker, saved mix, voice sliders, toolbar badge, residual check and a frozen source. `VISUAL=1 npm run reverse` runs the WebM fixture with a changing image and real seeks. Keep the browser in the foreground during automation.
+Repeat the browser command with the environment flags below in place of `SPEECH=1`.
+
+| Flags | Coverage |
+| --- | --- |
+| `CLOCKED=1` | Scheduled audio, rapid edits and multi-panel control |
+| `REVERSE=1` | Audio-led matching and native picture adjustment |
+| `VISUAL=1 REVERSE=1` | Visual matching, delayed window and original player |
+| `VISUAL=1 PLUS=1 INTERRUPT=1` | Independent verification, frozen input and recovery |
+| `AUDIT=1` | Popup, console, keyboard focus, themes and three-source presets |
+
+Use `npm run soak` for accelerated worklet simulation. `LIVE_SECONDS=10800` runs a real-time browser session with the local fixture. Report rejections, timeouts, source-clock slip and applied delay separately. Internal estimates cannot establish physical playback accuracy.
+
+## Pull requests
+
+Keep changes focused. Include a reproducible case and preserve existing confidence checks. Format touched files with Prettier. Avoid remote scripts, new permissions and persistent media. Review dependency licenses and run `npm audit` when updating packages. Never include private media or tab information in issues.
+
+Version tags run the verification workflow. GitHub Releases distribute the extension ZIP. No browser store publication is configured.

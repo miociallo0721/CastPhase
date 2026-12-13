@@ -1,7 +1,7 @@
 import { fft, Track, estimate, Timeline, search } from "../src/dsp";
 import assert from "node:assert/strict";
 import os from "node:os";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 const start = performance.now(),
   cpu = process.cpuUsage();
 assert.equal(fft(Float64Array.of(1, 0, 0, 0))[2], 1);
@@ -116,8 +116,9 @@ const frames = (lag: number) =>
   );
 assert.equal(search(frames(0), frames(8), 199, 100, 25)?.lag, 8);
 assert(!search(frames(0), frames(500), 199, 100, 25)?.valid);
+mkdirSync("artifacts/results", { recursive: true });
 writeFileSync(
-  process.env.COMPETING ? "docs/competing.json" : "docs/benchmark.json",
+  process.env.COMPETING ? "artifacts/results/competing.json" : "artifacts/results/benchmark.json",
   JSON.stringify(
     {
       cpu: os.cpus()[0].model,

@@ -365,7 +365,7 @@ try {
   } else {
     for (const name of ["a", "b"]) await connect(name);
     await panel.bringToFront();
-    await panel.screenshot({ path: "assets/acquire.png" });
+    await panel.screenshot({ path: "artifacts/screenshots/acquire.png" });
     if (process.env.CLOCKED) {
       const at = Date.now() + 600;
       await Promise.all(
@@ -387,7 +387,9 @@ try {
       await ui.selectOption("#language", "1");
       await ui.waitForSelector("#quick");
       await ui.click("#prefsButton");
-      await ui.locator("main").screenshot({ path: "/tmp/settings.png" });
+      await ui
+        .locator("main")
+        .screenshot({ path: "artifacts/screenshots/settings.png" });
       await ui.click("#prefsButton");
       await ui.locator("[data-route=mix]").click();
       await ui.waitForSelector("[data-route=mix][aria-pressed=true]");
@@ -409,7 +411,10 @@ try {
           await sleep(350);
           await ui
             .locator("main")
-            .screenshot({ path: "/tmp/" + collection + "-" + theme + ".png" });
+            .screenshot({
+              path:
+                "artifacts/screenshots/" + collection + "-" + theme + ".png",
+            });
         }
       }
       await panel.selectOption("#theme", "dark");
@@ -420,7 +425,9 @@ try {
       await ui.click("#prefsButton");
       await ui.selectOption("#language", "0");
       await ui.waitForSelector("#quick");
-      await ui.locator("main").screenshot({ path: "assets/popup.png" });
+      await ui
+        .locator("main")
+        .screenshot({ path: "artifacts/screenshots/popup.png" });
       await ui.close();
       await panel.bringToFront();
       console.log("QUICK PASS");
@@ -445,7 +452,9 @@ try {
       });
     const locked = await snapshot.jsonValue();
     await panel.screenshot({
-      path: visual ? "assets/visual.png" : "assets/console.png",
+      path: visual
+        ? "artifacts/screenshots/visual.png"
+        : "artifacts/screenshots/console.png",
     });
     console.log((await panel.innerText("main")).slice(0, 600));
     assert.equal(await panel.locator("article").count(), 2);
@@ -609,7 +618,9 @@ try {
       await popupPage.locator("article").last().waitFor({ state: "attached" });
       await sleep(320);
       assert.equal(await popupPage.inputValue("#route"), "replace");
-      await popupPage.locator("main").screenshot({ path: "assets/popup.png" });
+      await popupPage
+        .locator("main")
+        .screenshot({ path: "artifacts/screenshots/popup.png" });
       await popupPage.click("#expand");
       const control = popupPage.locator(".ruler");
       const input = popupPage.locator(".adjust input");
@@ -717,7 +728,7 @@ try {
     await aux.locator("[data-key=trim]").fill("310");
     await aux.locator("[data-key=trim]").press("Tab");
     await sleep(800);
-    await panel.screenshot({ path: "assets/manual.png" });
+    await panel.screenshot({ path: "artifacts/screenshots/manual.png" });
     assert.equal((await diag()).channels[1].applied, 310);
     await panel.selectOption("#route", "replace");
     await aux.locator("[data-key=mute]").click();

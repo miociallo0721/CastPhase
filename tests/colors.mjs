@@ -1,6 +1,6 @@
 import { tokens } from "../design/tokens.mjs";
 import { wcagContrast } from "culori";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 const rows = [];
 const checks = [
@@ -55,8 +55,9 @@ for (const name of ["signature", "studio", "future"])
 const failures = rows.filter((r) => r.ratio < r.min);
 console.log(rows.length, "checks", failures);
 assert.equal(failures.length, 0);
+mkdirSync("artifacts/results", { recursive: true });
 writeFileSync(
-  "docs/contrast.csv",
+  "artifacts/results/contrast.csv",
   [
     "collection,mode,token,background,minimum,ratio",
     ...rows.map((r) =>
