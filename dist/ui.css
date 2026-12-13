@@ -907,3 +907,17 @@ body:not(.wide) #guide h2 {
 .focusMix small {
   font-variant-numeric: tabular-nums;
 }
+dialog {
+  color: var(--foreground);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  max-width: min(92vw, 620px);
+}
+dialog select {
+  max-width: 100%;
+  margin-block: 6px;
+}
+dialog button {
+  margin: 8px 8px 0 0;
+}

@@ -1,5 +1,5 @@
 // Editor values are absolute seconds. The mixer accepts millisecond trim relative to Auto.
-type Timing = { target: number; base: number; auto: boolean; trim: number };
+import { edit, type Edit, type Timing } from "./timing";
 type Translate = (text: string) => string;
 export function parseTime(text: string, current: number) {
   const match = /^([+-]?)(\d+(?:[.,]\d+)?|[.,]\d+)\s*(ms|s)?$/i.exec(
@@ -15,7 +15,7 @@ export function parseTime(text: string, current: number) {
 export function mountAlignment(
   card: HTMLElement,
   t: Translate,
-  commit: (trim: number) => void,
+  commit: (op: Edit) => Promise<void>,
 ) {
   const root = card.querySelector<HTMLElement>(".align")!;
   const name = t("Delay in seconds|延迟秒数|遅延秒数");
@@ -51,16 +51,27 @@ export function mountAlignment(
     root.querySelector<HTMLButtonElement>('[data-step="100"]')!.disabled =
       ms >= 180000;
   }
-  function apply(ms: number) {
+  let pending = 0;
+  let latest: Timing;
+  function apply(op: Edit) {
     preview = undefined;
-    const target = limit(ms);
-    paint(target);
-    commit(Math.round(target - base()));
+    edit(data, op);
+    paint(data.target);
+    pending++;
+    void commit(op).finally(() => {
+      if (!--pending) {
+        data = { ...latest };
+        if (preview === undefined) paint(data.target);
+      }
+    });
   }
+  const home: Edit = { kind: "reset", value: 0 };
+  const stepBy = (value: number) => apply({ kind: "delta", value });
   root.onclick = (e) => {
     e.stopPropagation();
     const step = (e.target as HTMLElement).dataset.step;
-    if (step) apply(step === "reset" ? base() : data.target + Number(step));
+    if (step === "reset") apply(home);
+    else if (step) stepBy(Number(step));
   };
   field.onfocus = () => field.select();
   field.onkeydown = (e) => {
@@ -84,18 +95,17 @@ export function mountAlignment(
     e.stopPropagation();
     const value = parseTime(field.value, data.target);
     field.setCustomValidity("");
-    if (value !== null) apply(value);
+    if (value !== null) {
+      if (/^[+-]/.test(field.value.trim())) stepBy(value - data.target);
+      else apply({ kind: "absolute", value });
+    }
     field.value = ((value ?? data.target) / 1000).toFixed(3);
   };
   ruler.onkeydown = (e) => {
     if (!["ArrowLeft", "ArrowRight", "Home"].includes(e.key)) return;
     e.preventDefault();
-    apply(
-      e.key === "Home"
-        ? base()
-        : data.target +
-            (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 1 : 10),
-    );
+    if (e.key === "Home") apply(home);
+    else stepBy((e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 1 : 10));
   };
   ruler.onpointerdown = (e) => {
     if (e.button !== 0) return;
@@ -112,16 +122,18 @@ export function mountAlignment(
     paint(preview);
   };
   ruler.onpointerup = () => {
-    if (preview !== undefined && preview !== origin) apply(preview);
+    if (preview !== undefined && preview !== origin) stepBy(preview - origin);
     preview = undefined;
   };
   ruler.onpointercancel = () => {
     preview = undefined;
     paint(data.target);
   };
-  ruler.ondblclick = () => apply(base());
+  ruler.ondblclick = () => apply(home);
   return (timing: Timing) => {
-    data = timing;
+    latest = timing;
+    if (pending) return;
+    data = { ...timing };
     if (preview === undefined) paint(data.target);
   };
 }

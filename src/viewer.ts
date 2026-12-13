@@ -11,7 +11,9 @@ const lang =
       : "0");
 const t = (s: string) => s.split("|")[lang];
 const channel = new BroadcastChannel("castphase-" + location.hash.slice(1));
-let displayed = 0,
+let renderedAt = 0,
+  measured = 0,
+  displayed = 0,
   fps = 0,
   mark = performance.now();
 let decoder: VideoDecoder | undefined,
@@ -62,6 +64,8 @@ channel.onmessage = ({ data }) => {
           try {
             if (!ended) {
               g.drawImage(frame, 0, 0);
+              renderedAt = Date.now();
+              measured = renderedAt - frame.timestamp / 1000;
               playing = true;
               displayed++;
             }
@@ -136,7 +140,14 @@ const report = setInterval(() => {
     " MiB · " +
     fps +
     " fps";
-  channel.postMessage({ type: "progress", queued, bytes, playing });
+  channel.postMessage({
+    type: "progress",
+    queued,
+    bytes,
+    playing,
+    renderedAt,
+    measured,
+  });
 }, 200);
 window.addEventListener("pagehide", () => stop(""));
 channel.postMessage({ type: "open" });

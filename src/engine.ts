@@ -1,32 +1,46 @@
-import { Continuity, condition } from "./continuity";
+import { edit, type Timing } from "./timing";
+import { Continuity } from "./continuity";
 import { profiles } from "./video";
 let badge = "",
   tick = 0,
   workerStarted = 0;
+import { sessionHealth, type Health, type Reading } from "./health";
+import { current, verify, interval } from "./evidence";
+let health: Health = "idle",
+  request = 0,
+  epoch = 0,
+  revision = 0,
+  rotation = 0,
+  splitUntil = 0;
+let active = { generation: 0, request: 0, epoch: 0 };
+const clock = () => Math.floor((ctx?.currentTime ?? 0) * 50);
+function pictureDelay() {
+  return relay?.playing ? relay.stats.measured : 0;
+}
+function stalledPicture() {
+  return !!relay?.playing && Date.now() - relay.stats.renderedAt > 1000;
+}
 function notify() {
   const now = Date.now();
-  const states = Array.from(channels.values(), ({ s }) => {
-    s.condition =
-      s.id === ref && !s.interrupted
-        ? "reference"
-        : condition(s, now, relay?.playing ? relay.delay : 0);
-    return s.condition;
+  correction.expire(now);
+  const sources = Array.from(channels.values(), (c) => c.s);
+  const snapshot = sessionHealth(sources, {
+    now,
+    ref,
+    picture: pictureDelay(),
+    running:
+      !stalledPicture() &&
+      ctx?.state === "running" &&
+      (!busy || now - workerStarted <= 3000),
+    correcting: correction.running,
+    verifying: correction.verifying,
+    attention: !!videoError || correction.suspended,
+    loading: !!relay && !relay.playing,
+    videoOnly: mode === "video",
+    clock: clock(),
   });
-  const next = !states.length
-    ? ""
-    : states.includes("attention") || videoError || correction.suspended
-      ? "attention"
-      : states.length === 1
-        ? "pair"
-        : correction.running || (relay && !relay.playing)
-          ? "matching"
-          : states.includes("holding")
-            ? "holding"
-            : states.includes("matching")
-              ? "matching"
-              : states.includes("manual")
-                ? "manual"
-                : "locked";
+  sources.forEach((s, i) => Object.assign(s, snapshot.states[i]));
+  const next = (health = snapshot.health);
   if (next !== badge) {
     badge = next;
     void chrome.runtime.sendMessage({ to: "badge", state: next }).catch(() => {
@@ -56,7 +70,7 @@ function releaseControls() {
 
 type Channel = {
   continuity: Continuity;
-  s: Record<string, any>;
+  s: Reading & Record<string, any>;
   stream: MediaStream;
   line: AudioWorkletNode;
   gain: GainNode;
@@ -132,6 +146,7 @@ function routeAll() {
 }
 function reset(moved = false) {
   generation++;
+  epoch++;
   worker?.postMessage({ reset: true });
   for (const c of channels.values()) {
     c.older = c.previous = undefined;
@@ -142,7 +157,7 @@ function reset(moved = false) {
       c.s.confirmedAt = 0;
     } else c.continuity.clearEvidence();
     Object.assign(c.s, {
-      check: null,
+      check: c.s.check?.pending ? { pending: false, at: Date.now() } : null,
       startedAt: Date.now(),
       ms: null,
       stable: false,
@@ -172,32 +187,58 @@ async function init() {
 function runWorker() {
   worker = new Worker("worker.js");
   busy = false;
+  const instance = worker;
   worker.onerror = () => {
+    if (instance !== worker) return;
     log("Worker error");
     busy = true;
     workerStarted = 0;
   };
   worker.onmessage = ({ data: d }) => {
+    if (instance !== worker || !busy || d.request !== active.request) return;
     if ("cost" in d) {
       cost = d.cost;
+      if (cost > 1800 && channels.size > 2) splitUntil = Date.now() + 30000;
       busy = false;
       return;
     }
-    if (d.generation !== generation || Date.now() - workerStarted > 3000)
+    if (!current(d, { generation, request, epoch }, Date.now() - workerStarted))
       return;
     const c = channels.get(d.id);
-    if (!c || c.s.id === ref) return;
+    if (!c || c.s.id === ref || c.s.request === d.request) return;
     const { s, continuity } = c;
     const now = Date.now();
     if (correction.running || s.interrupted || channels.get(ref)?.s.interrupted)
       return;
+    if (ctx.state !== "running") return;
+    if (d.watermarks?.some((t: number) => clock() - t > 150)) {
+      s.stable = false;
+      continuity.clearEvidence();
+      return;
+    }
     if (s.check?.pending) {
-      if (d.stable && now - s.check.start >= (d.audio?.valid ? 3000 : 5000)) {
-        const residual = d.ms + (relay?.playing ? relay.delay : 0) - s.applied;
-        s.check = { pending: false, residual, at: now };
+      if (!d.stable || d.conflict) s.stable = false;
+      if (
+        !stalledPicture() &&
+        verify(d, s.check, now, clock()) &&
+        !s.fading &&
+        Math.abs(s.target - s.applied) <= 1
+      ) {
+        const residual =
+          d.ms + pictureDelay() - s.applied + (s.auto ? s.trim : 0);
+        if (Math.abs(residual) > (d.audio?.valid ? 80 : 150)) s.stable = false;
+        s.check = {
+          pending: false,
+          residual,
+          at: now,
+          epoch,
+          request,
+          watermarks: d.watermarks,
+        };
       }
       return;
     }
+    if ([...channels.values()].some((c) => c.s.check?.pending)) return;
     const valid = continuity.accept(
       now,
       d.stable && !d.conflict ? d.ms : undefined,
@@ -209,11 +250,25 @@ function runWorker() {
       log(d.stable ? "Match confirmed" : "Match lost");
     Object.assign(s, { stable: false, drift: null }, d);
     if (d.stable) {
-      s.confirmedAt = now;
+      s.confirmedAt =
+        now - Math.max(0, clock() - Math.min(...d.watermarks)) * 20;
       s.signed = continuity.value!;
       s.base = Math.max(0, s.signed);
       routeAll();
-      if (!relay && channels.size === 2 && s.auto && !d.conflict)
+      correction.observe(
+        s.id,
+        d.ms,
+        s.applied - (s.auto ? s.trim : 0),
+        !s.fading && Math.abs(s.target - s.applied) <= 1,
+        d.audio?.valid ? 80 : 150,
+      );
+      if (
+        !relay &&
+        channels.size === 2 &&
+        s.auto &&
+        !d.conflict &&
+        Math.abs(d.ms - s.signed) <= 80
+      )
         correction.consider(ref, d.id, s.signed);
     }
     notify();
@@ -240,18 +295,20 @@ function remove(id: number) {
   if (id === ref) {
     ref = channels.keys().next().value ?? 0;
     route = "mix";
-    reset();
-    for (const c of channels.values()) {
-      c.s.base = c.s.signed = c.s.confirmedAt = 0;
-      c.continuity = new Continuity();
-    }
+    reset(true);
   }
   if (!channels.size) {
     worker.terminate();
     meter.disconnect();
     master.disconnect();
     void ctx.close();
+    busy = false;
+    cost = 0;
+    tick = 0;
+    generation++;
+    epoch++;
     mode = "audio";
+    acknowledgements.clear();
     session = "";
     masterVolume = 1;
   } else routeAll();
@@ -302,6 +359,7 @@ async function add(d: any) {
       visual: d.visual,
       hd: !!d.hd,
       signed: 0,
+      instance: crypto.randomUUID(),
       signal: "pending",
 
       volume: 1,
@@ -313,6 +371,7 @@ async function add(d: any) {
       auto: true,
       base: 0,
       trim: 0,
+      target: 0,
       applied: 0,
       available: 0,
       history: [],
@@ -342,7 +401,13 @@ async function add(d: any) {
       videoError = "";
     }
     if (channels.size === 2) route = "replace";
-    if (channels.size > 2 && (correction.allowed || correction.running)) {
+    if (
+      channels.size > 2 &&
+      (correction.allowed ||
+        correction.running ||
+        correction.verifying ||
+        correction.suspended)
+    ) {
       correction.cancel();
       policy = "manual";
     }
@@ -378,6 +443,11 @@ async function add(d: any) {
       t.onmute = t.onunmute = () => {
         if (channels.get(d.id) !== c) return;
         s.interrupted = stream.getAudioTracks().some((x) => x.muted);
+        if (s.interrupted && correction.running) {
+          releaseControls();
+          reset(true);
+          return;
+        }
         log(s.interrupted ? "Input interrupted" : "Input changed");
         reset();
       };
@@ -402,8 +472,10 @@ setInterval(() => {
   const now = Date.now();
   if (tick && now - tick > 4000) {
     log("Clock interruption");
+    correction.cancel();
+    policy = "manual";
     if (relay) endViewer("stalled");
-    reset();
+    reset(true);
   }
   tick = now;
   if (ctx.state === "suspended") void ctx.resume().catch(() => {});
@@ -414,9 +486,19 @@ setInterval(() => {
     log("Analysis restarted");
   }
   for (const { s } of channels.values()) {
-    if (s.check?.pending && now - s.check.start > 12000)
+    if (s.check && s.check.pending === false && now - s.check.at > 30000)
+      s.check = null;
+    if (s.check?.pending && now - s.check.start > 12000) {
+      s.stable = false;
       s.check = { pending: false, at: now };
-    if (s.stable && now - s.confirmedAt > 5500) s.stable = false;
+    }
+    if (
+      s.stable &&
+      (now - s.confirmedAt > 5500 ||
+        (busy && now - workerStarted > 3000) ||
+        ctx.state !== "running")
+    )
+      s.stable = false;
   }
   notify();
   if (correction.running)
@@ -435,7 +517,8 @@ setInterval(() => {
       s.motion = false;
       continue;
     }
-    if (mode === "audio" && now - (s.signalAt ?? 0) < 400) continue;
+    if (mode === "audio" && now - (s.signalAt ?? 0) < (cost > 850 ? 800 : 400))
+      continue;
     s.signalAt = now;
     s.resolution = [v.videoWidth, v.videoHeight];
     const k = s.crop / 100,
@@ -476,19 +559,78 @@ setInterval(() => {
   if (
     !busy &&
     channels.size > 1 &&
-    performance.now() - last > Math.max(850, cost * 5)
+    !correction.running &&
+    performance.now() - last >
+      (now < splitUntil
+        ? Math.min(interval(cost), 2600 / Math.max(1, channels.size - 1))
+        : interval(cost))
   ) {
     busy = true;
     workerStarted = now;
     last = performance.now();
-    worker.postMessage({ ref, mode, generation, tick: visualTick });
+    const aux = [...channels.values()].filter((c) => c.s.id !== ref);
+    const hints = Object.fromEntries(
+      aux.filter((c) => c.s.confirmedAt).map((c) => [c.s.id, c.s.signed]),
+    );
+    active = { generation, epoch, request: ++request };
+    // Bound analysis time when a full batch exceeds its validity budget.
+    const only =
+      now < splitUntil && aux.length > 1
+        ? aux[rotation++ % aux.length].s.id
+        : undefined;
+    worker.postMessage({ ref, mode, ...active, tick: visualTick, hints, only });
   }
 }, 100);
+const acknowledgements = new Map<string, number>();
 async function command(d: any) {
   const s = channels.get(d.id)?.s;
-  if (d.cmd === "check" && channels.size > 1 && !correction.running) {
+  if (d.cmd === "set" && d.instance && s?.instance !== d.instance)
+    throw Error("Stale source");
+  if (
+    d.cmd === "check" &&
+    ((relay && !relay.playing) ||
+      stalledPicture() ||
+      [...channels.values()].some((c) => c.s.interrupted))
+  ) {
     for (const { s } of channels.values())
-      if (s.id !== ref) s.check = { pending: true, start: Date.now() };
+      if (s.id !== ref) s.check = { pending: false, at: Date.now() };
+    d = { cmd: "get" };
+  }
+  if (
+    d.cmd === "check" &&
+    channels.size > 1 &&
+    !correction.running &&
+    !correction.verifying
+  ) {
+    epoch++;
+    worker.postMessage({ check: true });
+    for (const { s } of channels.values())
+      if (s.id !== ref)
+        s.check = {
+          pending: true,
+          start: Date.now(),
+          floor: clock(),
+          request,
+          generation,
+          epoch,
+        };
+  }
+  if (
+    [
+      "align",
+      "preset",
+      "viewer",
+      "endViewer",
+      "auto",
+      "pause",
+      "slow",
+      "seek",
+      "ref",
+      "mode",
+    ].includes(d.cmd) ||
+    (d.cmd === "set" && ["auto", "trim"].includes(d.key))
+  ) {
+    for (const { s } of channels.values()) if (s.check) s.check = null;
   }
   if (d.cmd === "metadata" && s) {
     if (d.title) s.title = d.title;
@@ -506,7 +648,7 @@ async function command(d: any) {
       const pending = correction.running;
       correction.cancel();
       policy = "manual";
-      if (pending) reset();
+      if (pending) reset(true);
     } else if (!relay && !correction.running && channels.size === 2) {
       correction.cancel();
       policy = "auto";
@@ -515,12 +657,18 @@ async function command(d: any) {
   }
   if (d.cmd === "endViewer") endViewer();
   if (["probe", "seek", "pause", "slow", "auto", "viewer"].includes(d.cmd)) {
-    if (!s || s.id === ref || correction.running || relay)
+    if (
+      !s ||
+      s.id === ref ||
+      correction.running ||
+      correction.verifying ||
+      relay
+    )
       throw Error("Unavailable");
-    const lag = -s.ms;
+    const lag = -(s.ms ?? NaN);
     if (
       d.cmd !== "probe" &&
-      (!s.stable ||
+      (!s.confirmed ||
         s.conflict ||
         !Number.isFinite(lag) ||
         lag <= 0 ||
@@ -546,51 +694,61 @@ async function command(d: any) {
   if (d.cmd === "remove") remove(d.id);
   if (d.cmd === "navigation" && s) {
     releaseControls();
-    s.interrupted = false;
+    s.interrupted = channels
+      .get(s.id)!
+      .stream.getAudioTracks()
+      .some((t) => t.muted);
     s.title = "Tab " + d.id;
     s.site = "";
+    s.instance = crypto.randomUUID();
     reset(true);
   }
-  if (d.cmd === "reset" && channels.size) reset(true);
+  if (d.cmd === "reset" && channels.size) {
+    if (correction.running || correction.verifying || correction.suspended) {
+      correction.cancel();
+      policy = "manual";
+    }
+    reset(true);
+  }
   if (d.cmd === "ref" && s) {
     releaseControls();
     ref = d.id;
-    for (const c of channels.values()) {
-      c.continuity = new Continuity();
-      c.s.confirmedAt = c.s.signed = c.s.base = c.s.trim = 0;
-    }
-    reset();
+    reset(true);
   }
   if (
     d.cmd === "mode" &&
     channels.size &&
-    ["audio", "video", "hybrid"].includes(d.value)
+    ["audio", "video", "hybrid"].includes(d.value) &&
+    mode !== d.value
   ) {
     mode = d.value;
-    for (const c of channels.values()) {
-      c.s.confirmedAt = 0;
-      c.continuity = new Continuity();
-    }
-    reset();
+    reset(true);
   }
   if (d.cmd === "route" && ["mix", "monitor", "replace"].includes(d.value))
     route = d.value;
   if (d.cmd === "preset" && Array.isArray(d.values)) {
+    if (
+      d.version !== 2 ||
+      ref !== d.ref ||
+      d.instances?.length !== channels.size ||
+      [...channels.values()].some((c) => !d.instances.includes(c.s.instance)) ||
+      d.values.length > channels.size ||
+      new Set(d.values.map((v: any) => v.instance)).size !== d.values.length ||
+      d.values.some(
+        (p: any) =>
+          ![...channels.values()].some(
+            (c) => c.s.instance === p.instance && p.site && p.site === c.s.site,
+          ),
+      )
+    )
+      throw Error("Preset mapping changed");
     if (["mix", "replace", "monitor"].includes(d.route)) route = d.route;
     if (Number.isFinite(d.masterVolume))
       masterVolume = Math.min(1, Math.max(0, d.masterVolume));
     if (["audio", "video", "hybrid"].includes(d.mode) && d.mode !== mode)
       await command({ cmd: "mode", value: d.mode });
-    const used = new Set();
     for (const c of channels.values()) {
-      const p = d.values.find(
-        (p: any) =>
-          !used.has(p) &&
-          p.site &&
-          p.site === c.s.site &&
-          (p.ref == null || p.ref === (c.s.id === ref)),
-      );
-      used.add(p);
+      const p = d.values.find((p: any) => p.instance === c.s.instance);
       if (!p) continue;
       for (const k of [
         "volume",
@@ -600,6 +758,7 @@ async function command(d: any) {
         "auto",
         "trim",
         "mono",
+        "solo",
         "mute",
         "normalize",
         "crop",
@@ -608,10 +767,36 @@ async function command(d: any) {
           await command({ cmd: "set", key: k, id: c.s.id, value: p[k] });
     }
   }
+  if (d.cmd === "align" && s) {
+    if (
+      s.id === ref ||
+      s.instance !== d.instance ||
+      typeof d.client !== "string" ||
+      !Number.isSafeInteger(d.seq) ||
+      !Number.isFinite(d.op?.value) ||
+      !["absolute", "toggle", "delta", "reset"].includes(d.op.kind)
+    )
+      throw Error("Stale adjustment");
+    if (d.seq > (acknowledgements.get(d.client) ?? 0)) {
+      if (acknowledgements.size >= 128)
+        acknowledgements.delete(acknowledgements.keys().next().value!);
+      acknowledgements.set(d.client, d.seq);
+      const data = {
+        ...s,
+        base: relay?.playing ? s.signed + relay.delay : s.base,
+      } as Timing;
+      edit(data, d.op);
+      s.manualDelay = data.manualDelay;
+      s.autoTrim = data.autoTrim;
+      if (data.auto !== s.auto)
+        await command({ cmd: "set", key: "auto", id: s.id, value: data.auto });
+      s.trim = data.trim;
+    }
+  }
   if (d.cmd === "set" && s) {
     if (d.key === "auto" && !d.value) {
       s.trim = Math.max(0, s.trim);
-      if (correction.running || correction.allowed) {
+      if (correction.running || correction.allowed || correction.verifying) {
         correction.cancel();
         policy = "manual";
         reset();
@@ -627,7 +812,7 @@ async function command(d: any) {
     };
     if (Object.hasOwn(bounds, d.key) && Number.isFinite(d.value)) {
       const [a, b] = bounds[d.key];
-      if (d.key === "crop") reset();
+      if (d.key === "crop" && s.crop !== d.value) reset();
       s[d.key] = Math.min(b, Math.max(a, d.value));
     }
     if (["solo", "mute", "auto", "mono", "normalize"].includes(d.key))
@@ -637,6 +822,14 @@ async function command(d: any) {
   notify();
   return {
     ...output(),
+    ack: acknowledgements.get(d.client),
+    revision: ++revision,
+    sessionHealth: health,
+    generation,
+    epoch,
+    request,
+    ringMiB: (channels.size * 181 * 48000 * 8) / 1048576,
+    highLoad: cost > 850 || Date.now() < splitUntil || channels.size >= 4,
     masterVolume,
     correction: correction.status,
     policy: correction.suspended ? "manual" : policy,

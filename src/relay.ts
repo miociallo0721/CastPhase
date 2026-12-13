@@ -10,6 +10,8 @@ export class Relay {
   playing = false;
   stats = {
     queued: 0,
+    renderedAt: 0,
+    measured: 0,
     bytes: 0,
     skipped: 0,
     width: 0,
@@ -33,6 +35,8 @@ export class Relay {
       if (data.type === "close") this.end(data.reason || "");
       if (data.type === "progress") {
         this.stats.queued = data.queued;
+        this.stats.renderedAt = data.renderedAt;
+        this.stats.measured = data.measured;
         this.stats.bytes = data.bytes;
         if (data.playing && !this.playing) {
           this.playing = true;

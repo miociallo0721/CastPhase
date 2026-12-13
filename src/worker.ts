@@ -2,7 +2,17 @@ import { consensus } from "./consensus";
 import { Track, estimate, search, Timeline, type Features } from "./dsp";
 const tracks = new Map<
   number,
-  { a: Track; side?: Track; v: Features; coarse: Features; line: Timeline }
+  {
+    audioAt: number;
+    motionAt: number;
+    lastA?: number[];
+    lastV?: number[];
+    a: Track;
+    side?: Track;
+    v: Features;
+    coarse: Features;
+    line: Timeline;
+  }
 >();
 self.onmessage = ({ data: d }) => {
   if (d.drop) {
@@ -13,22 +23,30 @@ self.onmessage = ({ data: d }) => {
     tracks.clear();
     return;
   }
+  if (d.check) {
+    for (const t of tracks.values()) t.line.points = [];
+    return;
+  }
   if (d.ref) {
     const start = performance.now(),
       r = tracks.get(d.ref);
     if (r)
       for (const [id, b] of tracks) {
-        if (id === d.ref) continue;
+        if (id === d.ref || (d.only && d.only !== id)) continue;
+        const hint = d.hints?.[id];
+        const a = [r.a.last, b.a.last],
+          v = [r, b].map((t) => [...t.v.keys()].at(-1) ?? -100);
+        const fresh = (w: number[], old?: number[]) =>
+          w.every((n, i) => n > (old?.[i] ?? -1));
+
         // The stereo difference removes a centered commentator independently
         // of language or speaking volume. Prefer it whenever it verifies.
         // Missing tracks must never repeatedly vote with an unchanged history.
-        const audioFresh = Math.min(r.a.last, b.a.last) >= d.tick * 5 - 25;
-        const visualFresh =
-          Math.min(
-            [...r.v.keys()].at(-1) ?? -100,
-            [...b.v.keys()].at(-1) ?? -100,
-          ) >=
-          d.tick - 5;
+        const audioFresh =
+          fresh(a, b.lastA) && Math.min(...a) >= d.tick * 5 - 25;
+        const visualFresh = fresh(v, b.lastV) && Math.min(...v) >= d.tick - 5;
+        if (audioFresh) b.lastA = a;
+        if (visualFresh) b.lastV = v;
         const side =
           audioFresh &&
           d.mode !== "video" &&
@@ -36,7 +54,7 @@ self.onmessage = ({ data: d }) => {
           b.side &&
           r.side.last === r.a.last &&
           b.side.last === b.a.last
-            ? estimate(r.side, b.side)
+            ? estimate(r.side, b.side, hint / 20 || undefined)
             : undefined;
         const verified =
           side && !side.valid && r.side && b.side
@@ -47,7 +65,7 @@ self.onmessage = ({ data: d }) => {
             ? undefined
             : side?.valid
               ? side
-              : (verified ?? estimate(r.a, b.a));
+              : (verified ?? estimate(r.a, b.a, hint / 20 || undefined));
         // One feed can be mono while only the other carries a centered presenter.
         let best = match,
           method = side?.valid || verified ? "side" : "masked";
@@ -58,7 +76,7 @@ self.onmessage = ({ data: d }) => {
           ]) {
             if (!x || !y || x.last !== r.a.last || y.last !== b.a.last)
               continue;
-            const mixed = estimate(x, y);
+            const mixed = estimate(x, y, hint / 20 || undefined);
             if (mixed?.valid && mixed.peak > 0.35 && mixed.margin > 0.055) {
               best = mixed;
               method = "cross";
@@ -96,6 +114,7 @@ self.onmessage = ({ data: d }) => {
                 ),
                 1800,
                 45,
+                hint / 100 || undefined,
               );
         // Pool motion into a second grid for jittery or throttled tab captures.
         // Keep only observed motion, never interpolate through missing footage.
@@ -108,7 +127,14 @@ self.onmessage = ({ data: d }) => {
             [...r.coarse.keys()].at(-1) ?? 0,
             [...b.coarse.keys()].at(-1) ?? 0,
           );
-          const slow = search(r.coarse, b.coarse, end, 900, 25);
+          const slow = search(
+            r.coarse,
+            b.coarse,
+            end,
+            900,
+            25,
+            hint / 200 || undefined,
+          );
           if (slow?.valid && slow.score > 0.31 && slow.margin > 0.14)
             video = { ...slow, lag: slow.lag * 2 };
         }
@@ -129,13 +155,19 @@ self.onmessage = ({ data: d }) => {
           ms === undefined
             ? undefined
             : b.line.update(
-                audio?.valid ? b.a.last / 50 : d.tick / 10,
+                audio?.valid ? Math.min(...a) / 50 : Math.min(...v) / 10,
                 ms,
                 audio?.valid ? 20 : 110,
               );
         if (!timing) b.line.points = [];
         self.postMessage({
           generation: d.generation,
+          request: d.request,
+          epoch: d.epoch,
+          watermarks: audio?.valid ? a : v.map((t) => t * 5),
+          activity: audio?.valid
+            ? [r.audioAt, b.audioAt]
+            : [r.motionAt, b.motionAt],
           id,
           audio,
           video,
@@ -144,27 +176,34 @@ self.onmessage = ({ data: d }) => {
           ...timing,
         });
       }
-    self.postMessage({ cost: performance.now() - start });
+    self.postMessage({ request: d.request, cost: performance.now() - start });
     return;
   }
   if (!tracks.has(d.id))
     tracks.set(d.id, {
       a: new Track(),
+      audioAt: -1,
+      motionAt: -1,
       v: new Map(),
       coarse: new Map(),
       line: new Timeline(),
     });
   const { a, v, coarse } = tracks.get(d.id)!;
   if (d.p) {
+    if (d.t <= a.last) return;
     a.add(d.t, d.p);
     const channel = tracks.get(d.id)!;
-    if (d.side.some((x: number) => Math.abs(x) > 0.00025)) {
+    const hasSide = d.side.some((x: number) => Math.abs(x) > 0.00025);
+    if (hasSide || d.p.some((x: number) => Math.abs(x) > 0.00001))
+      channel.audioAt = d.t;
+    if (hasSide) {
       channel.side ??= new Track();
       channel.side.add(d.t, d.side);
     } else if (channel.side && d.t - channel.side.last > 50)
       channel.side = undefined;
   }
   if (d.v) {
+    if (Math.hypot(...d.v) > 0.58) tracks.get(d.id)!.motionAt = d.t * 5;
     if (!v.has(d.t) || Math.hypot(...d.v) > Math.hypot(...v.get(d.t)!))
       v.set(d.t, d.v);
     const t = Math.floor(d.t / 2);

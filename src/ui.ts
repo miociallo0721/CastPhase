@@ -1,4 +1,6 @@
-import { devices, findMix, saveMix } from "./library";
+import { labels, type Health } from "./health";
+import type { Edit } from "./timing";
+import { devices, findMix, saveMix, recall } from "./library";
 import { compact, recovery } from "./compact";
 import { mountAlignment } from "./alignment";
 const timelines = new WeakMap<HTMLElement, ReturnType<typeof mountAlignment>>();
@@ -93,7 +95,7 @@ function render(d: any) {
   if (sources.length > d.sources.length) {
     el("error").removeAttribute("data-note");
     el("error").textContent = t(
-      "Source disconnected|媒体源已断开|接続が解除されました",
+      "Reopen CastPhase on the disconnected tab|请在断开的标签页重新授权|切断したタブで再接続してください",
     );
   }
   current = d;
@@ -104,6 +106,9 @@ function render(d: any) {
   const checking = checks.some((s) => s.check.pending);
   el("verification").querySelector("button")!.disabled =
     checking ||
+    sources.some((s) => s.interrupted) ||
+    (d.viewer && !d.viewer.playing) ||
+    d.correction?.result === "verifying" ||
     ["checking", "pause", "seek", "verify", "slow"].includes(
       d.correction?.phase,
     );
@@ -139,7 +144,11 @@ function render(d: any) {
   }
   main.classList.toggle("paired", sources.length > 1);
   el("status").textContent = d.ref
-    ? d.state + " · " + d.rate + " Hz"
+    ? t(labels[d.sessionHealth as Health][1]) +
+      " · " +
+      d.rate +
+      " Hz" +
+      (d.highLoad ? " · " + t("High load|高负载|高負荷") : "")
     : t("Idle · local only|空闲 · 仅本地|待機中 · ローカル");
   if (changed) {
     el("guide").innerHTML =
@@ -217,11 +226,7 @@ function render(d: any) {
       if (!reference && !wide)
         timelines.set(
           card,
-          mountAlignment(
-            card,
-            t,
-            (value) => void call("set", { id: s.id, key: "trim", value }),
-          ),
+          mountAlignment(card, t, (op) => adjust(s, op)),
         );
     }
     const card = el("c" + s.id),
@@ -233,67 +238,21 @@ function render(d: any) {
       status.dataset.tone = tone;
       status.textContent = label;
     };
-    if (d.state !== "running") setStatus("error", d.state);
-    else if (s.interrupted) setStatus("error", t("Interrupted|信号中断|中断"));
-    else if (reference) setStatus("reference", t("Reference|参考|基準"));
-    else if (s.target > s.available * 1000)
-      setStatus(
-        "warning",
-        t("Buffering|缓冲中|蓄積中") +
-          " " +
-          Math.ceil(s.target / 1000 - s.available) +
-          " s",
-      );
-    else if (!s.auto) setStatus("neutral", t("Manual|手动|手動"));
-    else if (s.conflict) setStatus("warning", t("Conflict|证据冲突|不一致"));
-    else if (!s.stable) setStatus("analysis", t("Analyzing|分析中|解析中"));
-    else if (
-      ["checking", "seek", "pause", "slow", "verify"].includes(
-        d.correction?.phase,
-      )
-    )
-      setStatus("warning", t("Correcting|校正中|調整中"));
-    else if (d.viewer && !d.viewer.playing)
-      setStatus("warning", t("Buffering|缓冲中|蓄積中"));
-    else if (s.ms + (d.viewer?.delay ?? 0) < -80)
-      setStatus("warning", t("Behind|解说落后|遅延"));
-    else if (s.ms + (d.viewer?.delay ?? 0) > 180000)
-      setStatus("warning", t("Delay limit|超出延迟范围|遅延上限"));
-    else if (Math.abs(s.target - s.applied) > 1)
-      setStatus("warning", t("Correcting|校正中|調整中"));
-    else setStatus("success", t("Locked|已锁定|同期中"));
+    const [tone, label] = labels[s.condition as keyof typeof labels];
+    setStatus(
+      tone,
+      t(label) +
+        (s.condition === "buffering" && s.target > s.available * 1000
+          ? " " + Math.ceil(s.target / 1000 - s.available) + " s"
+          : ""),
+    );
     if (
-      !wide &&
-      !reference &&
-      !s.stable &&
-      s.auto &&
-      !s.interrupted &&
-      !s.conflict &&
-      s.target <= s.available * 1000 &&
-      d.state === "running"
-    )
-      setStatus("analysis", t("Matching…|匹配中…|照合中…"));
-    if (
-      !reference &&
-      s.auto &&
-      !s.conflict &&
-      d.state === "running" &&
-      !s.stable &&
-      !s.interrupted
-    ) {
-      if (s.condition === "holding")
-        setStatus("warning", t("Holding delay|保持上次延迟|遅延維持"));
-      if (s.condition === "attention")
-        setStatus("warning", t("Check sources|请检查来源|入力を確認"));
-    }
-    if (s.interrupted) setStatus("error", t("Interrupted|信号中断|中断"));
-    if (
-      !reference &&
+      s.condition === "acquiring" &&
       d.mode === "video" &&
       (!s.visual || !sources.find((a) => a.id === d.ref)?.visual)
     )
       setStatus(
-        "analysis",
+        tone,
         t("Connect both with video|两路需开启画面|両方の映像が必要"),
       );
     q("p").textContent =
@@ -339,7 +298,7 @@ function render(d: any) {
         " " +
         (Math.abs(s.ms ?? 0) / 1000).toFixed(2) +
         " s";
-      q("[data-key=seek]").hidden = !(!d.viewer && s.stable && s.ms < -80);
+      q("[data-key=seek]").hidden = !(!d.viewer && s.confirmed && s.ms < -80);
       q("aside").textContent =
         (d.mode === "video"
           ? ""
@@ -356,11 +315,11 @@ function render(d: any) {
         " ms · " +
         t("Score ≠ probability|评分非概率|確率ではない") +
         " " +
-        ((s.audio ?? s.video)?.score.toFixed(2) ?? "—") +
+        (s.confidence?.toFixed(2) ?? "—") +
         (d.mode !== "audio" && !s.motion
           ? t(" · No motion| · 无有效画面变化| · 動きなし")
           : "") +
-        (!d.viewer && s.stable && s.ms < -80
+        (!d.viewer && s.confirmed && s.ms < -80
           ? t(
               " · If DVR fails, pause the picture manually.| · 无法回退时请手动暂停画面。| · 手動で映像を一時停止。",
             )
@@ -368,7 +327,7 @@ function render(d: any) {
     }
     if (!wide && !reference)
       q("aside").textContent =
-        !d.viewer && s.stable && s.ms < -80
+        !d.viewer && s.confirmed && s.ms < -80
           ? t(
               "No DVR? Pause the picture for the same duration.|不支持回看时，请暂停画面相应时长。|巻き戻せない場合は同じ時間だけ映像を一時停止。",
             )
@@ -388,6 +347,18 @@ function render(d: any) {
                   (s.ms / 1000).toFixed(3) +
                   " s"
                 : "";
+    if (!reference && s.auto) {
+      q("p").textContent +=
+        " · " +
+        t("Residual|残差|残差") +
+        " " +
+        (s.residual == null ? "—" : Math.round(s.residual) + " ms") +
+        " · " +
+        t("Trim|微调|微調整") +
+        " " +
+        Math.round(s.trim) +
+        " ms";
+    }
     card.querySelectorAll<HTMLInputElement>("input").forEach((x) => {
       if (x.type !== "text" && document.activeElement !== x)
         x.value = s[x.dataset.key!];
@@ -425,7 +396,12 @@ function render(d: any) {
       viewer: d.viewer,
       correction: d.correction,
       masterVolume: d.masterVolume,
-      ringMiB: (d.sources.length * 181 * 48000 * 8) / 1048576,
+      ringMiB: d.ringMiB,
+      sessionHealth: d.sessionHealth,
+      highLoad: d.highLoad,
+      generation: d.generation,
+      request: d.request,
+      epoch: d.epoch,
       outPeak: d.outPeak,
       context: d.state,
       Hz: d.rate,
@@ -435,7 +411,7 @@ function render(d: any) {
       events: d.events,
       channels: d.sources.map((s: any) =>
         Object.fromEntries(
-          "condition check resolution sampleRate channelCount t gaps available applied target audio video drift motion"
+          "condition confirmed executed ms committed trim residual confidence evidenceAge check resolution sampleRate channelCount t gaps available applied target audio video drift motion"
             .split(" ")
             .map((k) => [k, s[k]]),
         ),
@@ -444,7 +420,29 @@ function render(d: any) {
     el("diag").textContent = JSON.stringify(report, null, 2);
   }
 }
-async function call(cmd: string, extra = {}) {
+const client = crypto.randomUUID();
+let seq = 0,
+  revision = 0,
+  queue = Promise.resolve();
+function adjust(s: any, op: Edit) {
+  return call("align", {
+    op,
+    id: s.id,
+    instance: s.instance,
+    client,
+    seq: ++seq,
+  });
+}
+function call(cmd: string, extra = {}): Promise<void> {
+  if (cmd === "set" && "id" in extra)
+    extra = {
+      ...extra,
+      instance: sources.find((s) => s.id === (extra as any).id)?.instance,
+    };
+  queue = queue.then(() => dispatch(cmd, extra));
+  return queue;
+}
+async function dispatch(cmd: string, extra: any) {
   try {
     const data = await chrome.runtime.sendMessage({
       to: "host",
@@ -452,12 +450,21 @@ async function call(cmd: string, extra = {}) {
       ...extra,
     });
     if (data?.error || !data) throw Error(data?.error ?? "No response");
+    if (cmd === "align" && data.ack !== extra.seq)
+      throw Error(t("Adjustment expired|调整已过期|操作が無効です"));
+    if (
+      data.revision &&
+      data.revision <= revision &&
+      data.session === current?.session
+    )
+      return;
+    revision = data.revision ?? 0;
     if (cmd === "stop" || cmd === "remove") sources = [];
     render(data);
     if (cmd === "add" && data.sources.length > 1) {
       const preset = findMix(data);
       if (preset && localStorage.remember === "true") {
-        await call("preset", preset);
+        await dispatch("preset", preset);
         if (preset.control && data.policy !== "auto") {
           el("error").dataset.note = "true";
           el("error").textContent = t(
@@ -469,6 +476,16 @@ async function call(cmd: string, extra = {}) {
   } catch (e) {
     el("error").removeAttribute("data-note");
     const reason = String(e).replace(/^(Error: )+/, "");
+    if (
+      ["Preset mapping changed", "Stale adjustment", "Stale source"].includes(
+        reason,
+      )
+    ) {
+      el("error").textContent = t(
+        "Sources changed. Try again.|来源已变化，请重新操作。|入力が変わりました。再試行してください。",
+      );
+      return;
+    }
     el("error").textContent =
       reason === "Open CastPhase on a media tab"
         ? t(
@@ -518,11 +535,11 @@ main.onclick = (e) => {
     return;
   }
   if (k === "load") {
-    if (!findMix(current)) {
+    if (!recall(current, t, (m) => void call("preset", m))) {
       el("error").textContent = t("No saved mix|尚未保存|未保存");
       return;
     }
-    void call("preset", findMix(current));
+
     return;
   }
   if (k === "sink") {
@@ -542,7 +559,14 @@ main.onclick = (e) => {
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     return;
   }
-  if (["mute", "solo", "mono", "normalize", "auto"].includes(k))
+  if (k === "auto") {
+    void adjust(
+      sources.find((s) => s.id === id),
+      { kind: "toggle", value: 0 },
+    );
+    return;
+  }
+  if (["mute", "solo", "mono", "normalize"].includes(k))
     void call("set", {
       id,
       key: k,
@@ -576,4 +600,12 @@ main.onchange = (e) => {
     });
 };
 void call("get");
-setInterval(() => void call("get"), 350);
+let polling = false;
+setInterval(() => {
+  if (!polling) {
+    polling = true;
+    void call("get").finally(() => {
+      polling = false;
+    });
+  }
+}, 350);

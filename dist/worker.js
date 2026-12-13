@@ -107,30 +107,44 @@
       }
     return x.map((a, i) => Math.hypot(a, y[i]));
   }
-  function search(a, b, end, limit = 9e3, n = 125) {
+  function search(a, b, end, limit = 9e3, n = 125, hint) {
     const peaks = [];
-    for (let lag = -limit; lag <= limit; lag++) {
-      const t = end + Math.min(0, lag);
-      if (!a.has(t) || !b.has(t - lag)) continue;
-      let count = 0;
-      const windows = [0, 0, 0];
-      for (let i = 0; i < n; i++) {
-        const x = a.get(t - i), y = b.get(t - i - lag);
-        if (!x || !y) continue;
-        let dot = 0;
-        for (let j = 0; j < x.length; j++) dot += x[j] * y[j];
-        windows[Math.floor(3 * i / n)] += dot;
-        count++;
-      }
-      if (count >= n * 0.88)
+    const offset = end - limit - n + 1;
+    const dense = (features) => Array.from({ length: limit + n }, (_, i) => features.get(offset + i));
+    const left = dense(a), right = dense(b);
+    const center = Math.min(limit, Math.max(-limit, Math.round(hint ?? 0)));
+    const lo = hint == null ? -limit : Math.max(-limit, center - 25), hi = hint == null ? limit : Math.min(limit, center + 25);
+    const better = (a2, b2) => b2.score - a2.score || a2.lag - b2.lag;
+    for (const [from, to] of [
+      [lo, hi],
+      [-limit, lo - 1],
+      [hi + 1, limit]
+    ])
+      for (let lag = from; lag <= to; lag++) {
+        const t = end + Math.min(0, lag) - offset;
+        if (!left[t] || !right[t - lag]) continue;
+        let count = 0;
+        const windows = [0, 0, 0];
+        for (let i = 0; i < n; i++) {
+          const x = left[t - i], y = right[t - i - lag];
+          if (!x || !y) continue;
+          let dot = 0;
+          for (let j = 0; j < x.length; j++) dot += x[j] * y[j];
+          windows[Math.floor(3 * i / n)] += dot;
+          count++;
+        }
+        if (count < n * 0.88) continue;
+        const score = windows.reduce((x, y) => x + y) / count;
+        if (peaks.length === 6 && score < peaks[5].score) continue;
         peaks.push({
           lag,
-          score: windows.reduce((x, y) => x + y) / count,
+          score,
           windows: windows.map((x) => 3 * x / count),
           count
         });
-    }
-    peaks.sort((a2, b2) => b2.score - a2.score);
+        peaks.sort(better);
+        if (peaks.length > 6) peaks.pop();
+      }
     const best = peaks[0];
     if (!best) return;
     const margin = best.score - (peaks.find((x) => Math.abs(x.lag - best.lag) > 2)?.score ?? 0);
@@ -140,12 +154,14 @@
       valid: best.score > 0.19 && margin > 0.065 && Math.min(...best.windows) > 0.075
     };
   }
-  function estimate(a, b) {
+  function estimate(a, b, hint) {
     const end = Math.min(a.last, b.last), m = search(
       a.features,
       b.features,
       end,
-      Math.min(9e3, Math.max(a.features.size, b.features.size))
+      Math.min(9e3, Math.max(a.features.size, b.features.size)),
+      125,
+      hint
     );
     if (!m) return;
     const t = end + Math.min(0, m.lag);
@@ -299,19 +315,25 @@
           tracks.clear();
           return;
         }
+        if (d.check) {
+          for (const t of tracks.values()) t.line.points = [];
+          return;
+        }
         if (d.ref) {
           const start = performance.now(), r = tracks.get(d.ref);
           if (r)
             for (const [id, b] of tracks) {
-              if (id === d.ref) continue;
-              const audioFresh = Math.min(r.a.last, b.a.last) >= d.tick * 5 - 25;
-              const visualFresh = Math.min(
-                [...r.v.keys()].at(-1) ?? -100,
-                [...b.v.keys()].at(-1) ?? -100
-              ) >= d.tick - 5;
-              const side = audioFresh && d.mode !== "video" && r.side && b.side && r.side.last === r.a.last && b.side.last === b.a.last ? estimate(r.side, b.side) : void 0;
+              if (id === d.ref || d.only && d.only !== id) continue;
+              const hint = d.hints?.[id];
+              const a2 = [r.a.last, b.a.last], v2 = [r, b].map((t) => [...t.v.keys()].at(-1) ?? -100);
+              const fresh = (w, old) => w.every((n, i) => n > (old?.[i] ?? -1));
+              const audioFresh = fresh(a2, b.lastA) && Math.min(...a2) >= d.tick * 5 - 25;
+              const visualFresh = fresh(v2, b.lastV) && Math.min(...v2) >= d.tick - 5;
+              if (audioFresh) b.lastA = a2;
+              if (visualFresh) b.lastV = v2;
+              const side = audioFresh && d.mode !== "video" && r.side && b.side && r.side.last === r.a.last && b.side.last === b.a.last ? estimate(r.side, b.side, hint / 20 || void 0) : void 0;
               const verified = side && !side.valid && r.side && b.side ? consensus(r.side, b.side, side) : void 0;
-              const match = !audioFresh || d.mode === "video" ? void 0 : side?.valid ? side : verified ?? estimate(r.a, b.a);
+              const match = !audioFresh || d.mode === "video" ? void 0 : side?.valid ? side : verified ?? estimate(r.a, b.a, hint / 20 || void 0);
               let best = match, method = side?.valid || verified ? "side" : "masked";
               if (audioFresh && d.mode !== "video" && !best?.valid) {
                 for (const [x, y] of [
@@ -320,7 +342,7 @@
                 ]) {
                   if (!x || !y || x.last !== r.a.last || y.last !== b.a.last)
                     continue;
-                  const mixed = estimate(x, y);
+                  const mixed = estimate(x, y, hint / 20 || void 0);
                   if (mixed?.valid && mixed.peak > 0.35 && mixed.margin > 0.055) {
                     best = mixed;
                     method = "cross";
@@ -346,14 +368,22 @@
                   [...b.v.keys()].at(-1) ?? 0
                 ),
                 1800,
-                45
+                45,
+                hint / 100 || void 0
               );
               if (visualFresh && d.mode !== "audio" && (!video?.valid || video.score <= 0.31 || video.margin <= 0.14)) {
                 const end = Math.min(
                   [...r.coarse.keys()].at(-1) ?? 0,
                   [...b.coarse.keys()].at(-1) ?? 0
                 );
-                const slow = search(r.coarse, b.coarse, end, 900, 25);
+                const slow = search(
+                  r.coarse,
+                  b.coarse,
+                  end,
+                  900,
+                  25,
+                  hint / 200 || void 0
+                );
                 if (slow?.valid && slow.score > 0.31 && slow.margin > 0.14)
                   video = { ...slow, lag: slow.lag * 2 };
               }
@@ -361,13 +391,17 @@
               const conflict = visual && audio?.valid && Math.abs(visual.lag * 100 - audio.ms) > 300;
               const ms = conflict ? void 0 : audio?.valid ? audio.ms : visual ? visual.lag * 100 : void 0;
               const timing = ms === void 0 ? void 0 : b.line.update(
-                audio?.valid ? b.a.last / 50 : d.tick / 10,
+                audio?.valid ? Math.min(...a2) / 50 : Math.min(...v2) / 10,
                 ms,
                 audio?.valid ? 20 : 110
               );
               if (!timing) b.line.points = [];
               self.postMessage({
                 generation: d.generation,
+                request: d.request,
+                epoch: d.epoch,
+                watermarks: audio?.valid ? a2 : v2.map((t) => t * 5),
+                activity: audio?.valid ? [r.audioAt, b.audioAt] : [r.motionAt, b.motionAt],
                 id,
                 audio,
                 video,
@@ -376,27 +410,34 @@
                 ...timing
               });
             }
-          self.postMessage({ cost: performance.now() - start });
+          self.postMessage({ request: d.request, cost: performance.now() - start });
           return;
         }
         if (!tracks.has(d.id))
           tracks.set(d.id, {
             a: new Track(),
+            audioAt: -1,
+            motionAt: -1,
             v: /* @__PURE__ */ new Map(),
             coarse: /* @__PURE__ */ new Map(),
             line: new Timeline()
           });
         const { a, v, coarse } = tracks.get(d.id);
         if (d.p) {
+          if (d.t <= a.last) return;
           a.add(d.t, d.p);
           const channel = tracks.get(d.id);
-          if (d.side.some((x) => Math.abs(x) > 25e-5)) {
+          const hasSide = d.side.some((x) => Math.abs(x) > 25e-5);
+          if (hasSide || d.p.some((x) => Math.abs(x) > 1e-5))
+            channel.audioAt = d.t;
+          if (hasSide) {
             channel.side ??= new Track();
             channel.side.add(d.t, d.side);
           } else if (channel.side && d.t - channel.side.last > 50)
             channel.side = void 0;
         }
         if (d.v) {
+          if (Math.hypot(...d.v) > 0.58) tracks.get(d.id).motionAt = d.t * 5;
           if (!v.has(d.t) || Math.hypot(...d.v) > Math.hypot(...v.get(d.t)))
             v.set(d.t, d.v);
           const t = Math.floor(d.t / 2);

@@ -1,3 +1,4 @@
+import { labels as healthLabels, type Health } from "./health";
 type Translate = (s: string) => string;
 type Send = (cmd: string, extra?: object) => Promise<void>;
 const el = (id: string) => document.getElementById(id)!;
@@ -96,19 +97,10 @@ export function compact(t: Translate, call: Send) {
       t("Commentary|解说|解説") + (aux.length > 1 ? " × " + aux.length : "");
     el("swap").hidden = aux.length > 1;
     el("swap").onclick = () => void call("ref", { id: aux[0].id });
-    const states = aux.map((s: any) => el("c" + s.id).querySelector("strong")!);
-    const status =
-      states.find((x: HTMLElement) =>
-        ["warning", "error"].includes(x.dataset.tone!),
-      ) ??
-      states.find((x: HTMLElement) => x.dataset.tone !== "success") ??
-      states[0];
-    const tone = status.dataset.tone;
+    const [tone, label] = healthLabels[d.sessionHealth as Health];
     el("health").dataset.tone = tone;
     const msg =
-      tone === "success"
-        ? "✓  " + t("In sync|已同步|同期済み")
-        : status.textContent;
+      tone === "success" ? "✓  " + t("In sync|已同步|同期済み") : t(label);
     if (el("health").textContent !== msg) el("health").textContent = msg;
     routes.forEach((b) =>
       b.setAttribute("aria-pressed", String(b.dataset.route === d.route)),
@@ -119,6 +111,7 @@ export function compact(t: Translate, call: Send) {
   };
 }
 const phases: Record<string, string> = {
+  timeout: "Player timed out|播放器响应超时|応答なし",
   checking: "Checking player|检查播放器|確認中",
   ready: "Player available|可控制播放器|操作可能",
   pause: "Picture paused|画面已暂停|一時停止中",
@@ -167,7 +160,7 @@ export function recovery(t: Translate, call: Send) {
     const ref = d.sources.find((s: any) => s.id === d.ref);
     const aux = d.sources.filter((s: any) => s.id !== d.ref);
     const late = aux.find(
-      (s: any) => s.stable && s.ms < -80 && s.auto && !s.conflict,
+      (s: any) => s.confirmed && s.ms < -80 && s.auto && !s.conflict,
     );
     const c = d.correction ?? { phase: "idle" },
       v = d.viewer;
@@ -180,6 +173,10 @@ export function recovery(t: Translate, call: Send) {
       !(
         late ||
         busy ||
+        c.result === "verifying" ||
+        c.result === "partial" ||
+        c.result === "inconclusive" ||
+        c.result === "insufficient" ||
         enabled ||
         v ||
         d.videoError ||
@@ -190,7 +187,7 @@ export function recovery(t: Translate, call: Send) {
     if (v) show.add("endViewer");
     else if (enabled || busy || c.phase !== "idle") show.add("cancel");
     else if (d.videoError) show.add("endViewer");
-    if (late && !busy && !v) {
+    if (late && !busy && !v && c.result !== "verifying") {
       show.add("auto");
       show.add("pause");
       show.add("probe");
@@ -241,7 +238,22 @@ export function recovery(t: Translate, call: Send) {
             "Auto · rewind, pause or 0.95–1.05×|自动调整 · 回退、暂停或 0.95–1.05 倍速|自動 · 巻き戻し、一時停止または 0.95〜1.05 倍速",
           )
         : "",
-      !busy && phases[c.phase] ? t(phases[c.phase]) : "",
+      c.result === "partial"
+        ? t(
+            "Extra rewind compensated with audio|已用音频延迟补偿额外回退|音声遅延で補正済み",
+          )
+        : c.result === "inconclusive"
+          ? t("Insufficient evidence|证据不足|証拠不足")
+          : c.result === "insufficient"
+            ? t("More delay needed|回退不足|巻き戻し不足")
+            : c.result === "aligned"
+              ? ""
+              : !busy && phases[c.phase]
+                ? t(phases[c.phase])
+                : "",
+      c.measurement === "over" && c.result === "verifying"
+        ? t("Extra rewind|额外回退|超過") + " " + c.errorMs + " ms"
+        : "",
       c.rewind != null ? "DVR " + c.rewind.toFixed(1) + " s" : "",
       c.encrypted ? "EME" : "",
       ["memory", "overload", "stalled"].includes(d.videoError)

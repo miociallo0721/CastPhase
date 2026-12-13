@@ -97,6 +97,7 @@ export function search(
   end: number,
   limit = 9000,
   n = 125,
+  hint?: number,
 ) {
   const peaks = [] as {
     lag: number;
@@ -104,29 +105,52 @@ export function search(
     windows: number[];
     count: number;
   }[];
-  for (let lag = -limit; lag <= limit; lag++) {
-    const t = end + Math.min(0, lag);
-    if (!a.has(t) || !b.has(t - lag)) continue;
-    let count = 0;
-    const windows = [0, 0, 0];
-    for (let i = 0; i < n; i++) {
-      const x = a.get(t - i),
-        y = b.get(t - i - lag);
-      if (!x || !y) continue;
-      let dot = 0;
-      for (let j = 0; j < x.length; j++) dot += x[j] * y[j];
-      windows[Math.floor((3 * i) / n)] += dot;
-      count++;
-    }
-    if (count >= n * 0.88)
+  // Visit the neighbourhood of the last verified lag first. Still compare
+  // against all global competitors. The best six suffice because only five
+  // integer lags can be within two bins of the winner.
+  // One bounded lookup table per input avoids two Map lookups for each
+  // compared frame. Undefined slots preserve gaps in the captured history.
+  const offset = end - limit - n + 1;
+  const dense = (features: Features) =>
+    Array.from({ length: limit + n }, (_, i) => features.get(offset + i));
+  const left = dense(a),
+    right = dense(b);
+  const center = Math.min(limit, Math.max(-limit, Math.round(hint ?? 0)));
+  const lo = hint == null ? -limit : Math.max(-limit, center - 25),
+    hi = hint == null ? limit : Math.min(limit, center + 25);
+  const better = (a: (typeof peaks)[number], b: (typeof peaks)[number]) =>
+    b.score - a.score || a.lag - b.lag;
+  for (const [from, to] of [
+    [lo, hi],
+    [-limit, lo - 1],
+    [hi + 1, limit],
+  ])
+    for (let lag = from; lag <= to; lag++) {
+      const t = end + Math.min(0, lag) - offset;
+      if (!left[t] || !right[t - lag]) continue;
+      let count = 0;
+      const windows = [0, 0, 0];
+      for (let i = 0; i < n; i++) {
+        const x = left[t - i],
+          y = right[t - i - lag];
+        if (!x || !y) continue;
+        let dot = 0;
+        for (let j = 0; j < x.length; j++) dot += x[j] * y[j];
+        windows[Math.floor((3 * i) / n)] += dot;
+        count++;
+      }
+      if (count < n * 0.88) continue;
+      const score = windows.reduce((x, y) => x + y) / count;
+      if (peaks.length === 6 && score < peaks[5].score) continue;
       peaks.push({
         lag,
-        score: windows.reduce((x, y) => x + y) / count,
+        score,
         windows: windows.map((x) => (3 * x) / count),
         count,
       });
-  }
-  peaks.sort((a, b) => b.score - a.score);
+      peaks.sort(better);
+      if (peaks.length > 6) peaks.pop();
+    }
   const best = peaks[0];
   if (!best) return;
   const margin =
@@ -139,13 +163,15 @@ export function search(
       best.score > 0.19 && margin > 0.065 && Math.min(...best.windows) > 0.075,
   };
 }
-export function estimate(a: Track, b: Track) {
+export function estimate(a: Track, b: Track, hint?: number) {
   const end = Math.min(a.last, b.last),
     m = search(
       a.features,
       b.features,
       end,
       Math.min(9000, Math.max(a.features.size, b.features.size)),
+      125,
+      hint,
     );
   if (!m) return;
   const t = end + Math.min(0, m.lag);

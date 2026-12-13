@@ -17,14 +17,145 @@
     }
   };
 
+  // src/health.ts
+  var labels;
+  var init_health = __esm({
+    "src/health.ts"() {
+      "use strict";
+      labels = {
+        idle: ["neutral", "Idle|\u7A7A\u95F2|\u5F85\u6A5F"],
+        pairing: ["analysis", "Pairing|\u7B49\u5F85\u914D\u5BF9|\u63A5\u7D9A\u5F85\u3061"],
+        reference: ["reference", "Reference|\u53C2\u8003|\u57FA\u6E96"],
+        acquiring: ["analysis", "Matching\u2026|\u5339\u914D\u4E2D\u2026|\u7167\u5408\u4E2D\u2026"],
+        buffering: ["warning", "Buffering|\u7F13\u51B2\u4E2D|\u84C4\u7A4D\u4E2D"],
+        locked: ["success", "Locked|\u5DF2\u9501\u5B9A|\u540C\u671F\u4E2D"],
+        holding: ["warning", "Holding delay|\u4FDD\u6301\u4E0A\u6B21\u5EF6\u8FDF|\u9045\u5EF6\u7DAD\u6301"],
+        correcting: ["warning", "Correcting|\u6821\u6B63\u4E2D|\u8ABF\u6574\u4E2D"],
+        verifying: ["analysis", "Verifying|\u590D\u6838\u4E2D|\u78BA\u8A8D\u4E2D"],
+        manual: ["neutral", "Manual|\u624B\u52A8|\u624B\u52D5"],
+        interrupted: ["error", "Interrupted|\u4FE1\u53F7\u4E2D\u65AD|\u4E2D\u65AD"],
+        conflict: ["warning", "Conflict|\u8BC1\u636E\u51B2\u7A81|\u4E0D\u4E00\u81F4"],
+        attention: ["warning", "Check sources|\u8BF7\u68C0\u67E5\u6765\u6E90|\u5165\u529B\u3092\u78BA\u8A8D"]
+      };
+    }
+  });
+
   // src/library.ts
+  function read() {
+    const data = JSON.parse(localStorage.mix || "{}");
+    if (Array.isArray(data)) return { legacy: { values: data } };
+    return data.version === 2 ? data.mixes : data;
+  }
+  function candidates(d, p) {
+    return d.sources.filter(
+      (s) => s.site && s.site === p.site && (p.ref == null || p.ref === (s.id === d.ref))
+    );
+  }
+  function choices(d) {
+    const entries = read(), preferred = entries[key(d)];
+    return [.../* @__PURE__ */ new Set([preferred, ...Object.values(entries)])].filter(
+      (m) => m?.values.some((p) => d.sources.some((s) => s.site && s.site === p.site))
+    );
+  }
+  function mapped(d, m, ids) {
+    const values = m.values.flatMap(
+      (p, i) => ids[i] ? [{ ...p, instance: ids[i] }] : []
+    );
+    if (!values.length || new Set(values.map((p) => p.instance)).size !== values.length)
+      return;
+    const complete = values.length === m.values.length && values.length === d.sources.length;
+    return {
+      ...complete ? m : {},
+      values,
+      ref: d.ref,
+      version: 2,
+      instances: d.sources.map((s) => s.instance)
+    };
+  }
   function findMix(d) {
-    const old = JSON.parse(localStorage.mix || "{}");
-    if (Array.isArray(old)) return { values: old };
-    return old[key(d)];
+    for (const m of choices(d)) {
+      if (m.values.length !== d.sources.length) continue;
+      const matches = m.values.map((p) => candidates(d, p));
+      if (matches.some((x) => x.length !== 1)) continue;
+      const ids = matches.map((x) => x[0].instance);
+      if (new Set(m.values.map((p) => p.site)).size !== m.values.length && JSON.stringify(remembered.get(key(d))) !== JSON.stringify(ids))
+        continue;
+      const result = mapped(d, m, ids);
+      if (result) return result;
+    }
+  }
+  function recall(d, t, apply) {
+    const safe = findMix(d);
+    if (safe) {
+      apply(safe);
+      return true;
+    }
+    const mixes = choices(d);
+    if (!mixes.length) return false;
+    const dialog = document.createElement("dialog"), title = document.createElement("h3"), picker = document.createElement("select"), rows = document.createElement("div"), ok = document.createElement("button"), cancel = document.createElement("button");
+    title.textContent = t(
+      "Assign saved tracks|\u5206\u914D\u5DF2\u4FDD\u5B58\u7684\u97F3\u8F68|\u4FDD\u5B58\u30C8\u30E9\u30C3\u30AF\u3092\u5272\u308A\u5F53\u3066"
+    );
+    picker.setAttribute("aria-label", title.textContent);
+    dialog.setAttribute("aria-label", title.textContent);
+    mixes.forEach(
+      (m, i) => picker.add(
+        new Option(
+          i + 1 + " \xB7 " + m.values.map((p) => p.site).join(" / "),
+          String(i)
+        )
+      )
+    );
+    ok.textContent = t("Apply|\u5E94\u7528|\u9069\u7528");
+    cancel.textContent = t("Cancel|\u53D6\u6D88|\u30AD\u30E3\u30F3\u30BB\u30EB");
+    function fill() {
+      rows.replaceChildren();
+      const m = mixes[picker.selectedIndex];
+      const inputs = m.values.map((p, i) => {
+        const label = document.createElement("label"), select = document.createElement("select");
+        label.textContent = i + 1 + " \xB7 " + p.site + " \xB7 " + (p.ref ? t("Picture|\u753B\u9762|\u6620\u50CF") : t("Audio|\u97F3\u8F68|\u97F3\u58F0")) + " \xB7 " + Math.round((p.volume ?? 1) * 100) + "% \xB7 Pan " + (p.pan ?? 0) + " ";
+        select.add(new Option(t("Skip|\u8DF3\u8FC7|\u30B9\u30AD\u30C3\u30D7"), ""));
+        for (const s of d.sources)
+          if (s.site === p.site)
+            select.add(
+              new Option(
+                (s.id === d.ref ? t("Picture|\u753B\u9762|\u6620\u50CF") : t("Audio|\u97F3\u8F68|\u97F3\u58F0")) + " \xB7 " + (s.title || s.site) + " #" + s.id,
+                s.instance
+              )
+            );
+        label.append(select);
+        rows.append(label, document.createElement("br"));
+        return select;
+      });
+      const selection = () => mapped(
+        d,
+        m,
+        inputs.map((x) => x.value)
+      );
+      rows.onchange = () => {
+        ok.disabled = !selection();
+      };
+      ok.disabled = true;
+      ok.onclick = () => {
+        const result = selection();
+        if (result) {
+          apply(result);
+          dialog.close();
+        }
+      };
+    }
+    picker.onchange = fill;
+    cancel.onclick = () => dialog.close();
+    dialog.onclose = () => dialog.remove();
+    dialog.append(title, picker, rows, ok, cancel);
+    document.body.append(dialog);
+    fill();
+    dialog.showModal();
+    return true;
   }
   function saveMix(d) {
-    if (!d.sources.every((s) => s.site)) return false;
+    if (!d.sources.length || !d.sources.every((s) => s.site))
+      return false;
     const values = d.sources.map((s) => ({
       ...Object.fromEntries(
         [
@@ -34,6 +165,7 @@
           "auto",
           "trim",
           "mono",
+          "solo",
           "mute",
           "voice",
           "bed",
@@ -43,8 +175,11 @@
       ),
       ref: s.id === d.ref
     }));
-    const old = JSON.parse(localStorage.mix || "{}");
-    const mixes = Array.isArray(old) ? {} : old;
+    const mixes = read();
+    remembered.set(
+      key(d),
+      d.sources.map((s) => s.instance)
+    );
     mixes[key(d)] = {
       values,
       route: d.route,
@@ -52,7 +187,7 @@
       mode: d.mode,
       control: d.policy === "auto"
     };
-    localStorage.mix = JSON.stringify(mixes);
+    localStorage.mix = JSON.stringify({ version: 2, mixes });
     return true;
   }
   function devices(t, footer) {
@@ -126,11 +261,14 @@
       state = d;
     };
   }
-  var key;
+  var key, remembered;
   var init_library = __esm({
     "src/library.ts"() {
       "use strict";
-      key = (d) => JSON.stringify(d.sources.map((s) => [s.site, s.id === d.ref]));
+      key = (d) => JSON.stringify(
+        d.sources.map((s) => JSON.stringify([s.site, s.id === d.ref])).sort()
+      );
+      remembered = /* @__PURE__ */ new Map();
     }
   });
 
@@ -209,13 +347,9 @@
       el("count").textContent = t("Commentary|\u89E3\u8BF4|\u89E3\u8AAC") + (aux.length > 1 ? " \xD7 " + aux.length : "");
       el("swap").hidden = aux.length > 1;
       el("swap").onclick = () => void call("ref", { id: aux[0].id });
-      const states = aux.map((s) => el("c" + s.id).querySelector("strong"));
-      const status = states.find(
-        (x) => ["warning", "error"].includes(x.dataset.tone)
-      ) ?? states.find((x) => x.dataset.tone !== "success") ?? states[0];
-      const tone = status.dataset.tone;
+      const [tone, label] = labels[d.sessionHealth];
       el("health").dataset.tone = tone;
-      const msg = tone === "success" ? "\u2713  " + t("In sync|\u5DF2\u540C\u6B65|\u540C\u671F\u6E08\u307F") : status.textContent;
+      const msg = tone === "success" ? "\u2713  " + t("In sync|\u5DF2\u540C\u6B65|\u540C\u671F\u6E08\u307F") : t(label);
       if (el("health").textContent !== msg) el("health").textContent = msg;
       routes.forEach(
         (b) => b.setAttribute("aria-pressed", String(b.dataset.route === d.route))
@@ -231,7 +365,7 @@
       `<section hidden id="recovery"><strong role="status"></strong><aside></aside><div class="row"></div></section>`
     );
     const box = el("recovery");
-    const labels = {
+    const labels2 = {
       auto: "Align once|\u5BF9\u9F50\u4E00\u6B21|\u4E00\u5EA6\u8ABF\u6574",
       probe: "Check player|\u68C0\u6D4B\u64AD\u653E\u5668|\u78BA\u8A8D",
       pause: "Pause & resume|\u6682\u505C\u540E\u7EED\u64AD|\u4E00\u6642\u505C\u6B62\u30FB\u518D\u958B",
@@ -241,10 +375,10 @@
       control: "Auto this session|\u672C\u6B21\u81EA\u52A8\u8C03\u6574|\u4ECA\u56DE\u306F\u81EA\u52D5",
       cancel: "Stop adjustment|\u505C\u6B62\u8C03\u6574|\u8ABF\u6574\u3092\u505C\u6B62"
     };
-    const buttons = Object.keys(labels).map((k) => {
+    const buttons = Object.keys(labels2).map((k) => {
       const button = document.createElement("button");
       button.dataset.action = k;
-      button.textContent = t(labels[k]);
+      button.textContent = t(labels2[k]);
       if (k === "auto") button.className = "primary";
       box.lastElementChild.append(button);
       return button;
@@ -253,20 +387,20 @@
       const ref = d.sources.find((s) => s.id === d.ref);
       const aux = d.sources.filter((s) => s.id !== d.ref);
       const late = aux.find(
-        (s) => s.stable && s.ms < -80 && s.auto && !s.conflict
+        (s) => s.confirmed && s.ms < -80 && s.auto && !s.conflict
       );
       const c = d.correction ?? { phase: "idle" }, v = d.viewer;
       const busy = ["checking", "pause", "slow", "seek", "verify"].includes(
         c.phase
       );
       const enabled = d.policy === "auto";
-      box.hidden = !ref || !(late || busy || enabled || v || d.videoError || !["idle", "done", "ready"].includes(c.phase));
+      box.hidden = !ref || !(late || busy || c.result === "verifying" || c.result === "partial" || c.result === "inconclusive" || c.result === "insufficient" || enabled || v || d.videoError || !["idle", "done", "ready"].includes(c.phase));
       if (box.hidden) return;
       const show = /* @__PURE__ */ new Set();
       if (v) show.add("endViewer");
       else if (enabled || busy || c.phase !== "idle") show.add("cancel");
       else if (d.videoError) show.add("endViewer");
-      if (late && !busy && !v) {
+      if (late && !busy && !v && c.result !== "verifying") {
         show.add("auto");
         show.add("pause");
         show.add("probe");
@@ -279,7 +413,7 @@
         button.hidden = !show.has(k);
         if (k === "cancel" || k === "endViewer")
           button.textContent = t(
-            (k === "cancel" ? busy || enabled : v) ? labels[k] : "Dismiss|\u5173\u95ED\u63D0\u793A|\u9589\u3058\u308B"
+            (k === "cancel" ? busy || enabled : v) ? labels2[k] : "Dismiss|\u5173\u95ED\u63D0\u793A|\u9589\u3058\u308B"
           );
         button.onclick = () => void call(k === "cancel" ? "control" : k, {
           id: late?.id,
@@ -292,7 +426,10 @@
         late && !busy && !v ? t(
           "Auto \xB7 rewind, pause or 0.95\u20131.05\xD7|\u81EA\u52A8\u8C03\u6574 \xB7 \u56DE\u9000\u3001\u6682\u505C\u6216 0.95\u20131.05 \u500D\u901F|\u81EA\u52D5 \xB7 \u5DFB\u304D\u623B\u3057\u3001\u4E00\u6642\u505C\u6B62\u307E\u305F\u306F 0.95\u301C1.05 \u500D\u901F"
         ) : "",
-        !busy && phases[c.phase] ? t(phases[c.phase]) : "",
+        c.result === "partial" ? t(
+          "Extra rewind compensated with audio|\u5DF2\u7528\u97F3\u9891\u5EF6\u8FDF\u8865\u507F\u989D\u5916\u56DE\u9000|\u97F3\u58F0\u9045\u5EF6\u3067\u88DC\u6B63\u6E08\u307F"
+        ) : c.result === "inconclusive" ? t("Insufficient evidence|\u8BC1\u636E\u4E0D\u8DB3|\u8A3C\u62E0\u4E0D\u8DB3") : c.result === "insufficient" ? t("More delay needed|\u56DE\u9000\u4E0D\u8DB3|\u5DFB\u304D\u623B\u3057\u4E0D\u8DB3") : c.result === "aligned" ? "" : !busy && phases[c.phase] ? t(phases[c.phase]) : "",
+        c.measurement === "over" && c.result === "verifying" ? t("Extra rewind|\u989D\u5916\u56DE\u9000|\u8D85\u904E") + " " + c.errorMs + " ms" : "",
         c.rewind != null ? "DVR " + c.rewind.toFixed(1) + " s" : "",
         c.encrypted ? "EME" : "",
         ["memory", "overload", "stalled"].includes(d.videoError) ? t(
@@ -309,6 +446,7 @@
   var init_compact = __esm({
     "src/compact.ts"() {
       "use strict";
+      init_health();
       el = (id) => document.getElementById(id);
       settings = icon(
         "M4 7h9m4 0h3M4 17h3m4 0h9M17 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M11 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0"
@@ -323,6 +461,7 @@
       refresh = icon("M20 10a8.2 8.2 0 1 0-1 7M20 5v5h-5");
       speaker = icon("M3 9h4l5-4v14l-5-4H3zM16 9q3 3 0 6M19 6q6 6 0 12");
       phases = {
+        timeout: "Player timed out|\u64AD\u653E\u5668\u54CD\u5E94\u8D85\u65F6|\u5FDC\u7B54\u306A\u3057",
         checking: "Checking player|\u68C0\u67E5\u64AD\u653E\u5668|\u78BA\u8A8D\u4E2D",
         ready: "Player available|\u53EF\u63A7\u5236\u64AD\u653E\u5668|\u64CD\u4F5C\u53EF\u80FD",
         pause: "Picture paused|\u753B\u9762\u5DF2\u6682\u505C|\u4E00\u6642\u505C\u6B62\u4E2D",
@@ -342,6 +481,31 @@
         lost: "Player disconnected|\u64AD\u653E\u5668\u5DF2\u65AD\u5F00|\u5207\u65AD",
         unavailable: "Player unavailable|\u65E0\u6CD5\u63A7\u5236\u64AD\u653E\u5668|\u64CD\u4F5C\u4E0D\u53EF"
       };
+    }
+  });
+
+  // src/timing.ts
+  function edit(data, op) {
+    const limit = (x) => Math.max(0, Math.min(18e4, x));
+    if (op.kind === "toggle") {
+      if (data.auto) data.autoTrim = data.trim;
+      else data.manualDelay = data.trim;
+      data.auto = !data.auto;
+      data.trim = data.auto ? data.autoTrim ?? 0 : data.manualDelay ?? data.target;
+    }
+    const base = data.auto ? data.base : 0;
+    if (op.kind === "reset") data.trim = 0;
+    if (op.kind === "absolute" || op.kind === "delta")
+      data.trim = Math.round(
+        limit(op.value + (op.kind === "delta" ? data.target : 0)) - base
+      );
+    data.trim = Math.max(data.auto ? -18e4 : 0, Math.min(18e4, data.trim));
+    data.target = limit(base + data.trim);
+    return data;
+  }
+  var init_timing = __esm({
+    "src/timing.ts"() {
+      "use strict";
     }
   });
 
@@ -378,16 +542,27 @@
       root.querySelector('[data-step="-100"]').disabled = ms <= 0;
       root.querySelector('[data-step="100"]').disabled = ms >= 18e4;
     }
-    function apply(ms) {
+    let pending = 0;
+    let latest;
+    function apply(op) {
       preview = void 0;
-      const target = limit(ms);
-      paint(target);
-      commit(Math.round(target - base()));
+      edit(data, op);
+      paint(data.target);
+      pending++;
+      void commit(op).finally(() => {
+        if (!--pending) {
+          data = { ...latest };
+          if (preview === void 0) paint(data.target);
+        }
+      });
     }
+    const home = { kind: "reset", value: 0 };
+    const stepBy = (value) => apply({ kind: "delta", value });
     root.onclick = (e) => {
       e.stopPropagation();
       const step = e.target.dataset.step;
-      if (step) apply(step === "reset" ? base() : data.target + Number(step));
+      if (step === "reset") apply(home);
+      else if (step) stepBy(Number(step));
     };
     field.onfocus = () => field.select();
     field.onkeydown = (e) => {
@@ -408,15 +583,17 @@
       e.stopPropagation();
       const value = parseTime(field.value, data.target);
       field.setCustomValidity("");
-      if (value !== null) apply(value);
+      if (value !== null) {
+        if (/^[+-]/.test(field.value.trim())) stepBy(value - data.target);
+        else apply({ kind: "absolute", value });
+      }
       field.value = ((value ?? data.target) / 1e3).toFixed(3);
     };
     ruler.onkeydown = (e) => {
       if (!["ArrowLeft", "ArrowRight", "Home"].includes(e.key)) return;
       e.preventDefault();
-      apply(
-        e.key === "Home" ? base() : data.target + (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 1 : 10)
-      );
+      if (e.key === "Home") apply(home);
+      else stepBy((e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 1 : 10));
     };
     ruler.onpointerdown = (e) => {
       if (e.button !== 0) return;
@@ -433,22 +610,25 @@
       paint(preview);
     };
     ruler.onpointerup = () => {
-      if (preview !== void 0 && preview !== origin) apply(preview);
+      if (preview !== void 0 && preview !== origin) stepBy(preview - origin);
       preview = void 0;
     };
     ruler.onpointercancel = () => {
       preview = void 0;
       paint(data.target);
     };
-    ruler.ondblclick = () => apply(base());
+    ruler.ondblclick = () => apply(home);
     return (timing) => {
-      data = timing;
+      latest = timing;
+      if (pending) return;
+      data = { ...timing };
       if (preview === void 0) paint(data.target);
     };
   }
   var init_alignment = __esm({
     "src/alignment.ts"() {
       "use strict";
+      init_timing();
     }
   });
 
@@ -535,6 +715,7 @@
   // src/ui.ts
   var require_ui = __commonJS({
     "src/ui.ts"() {
+      init_health();
       init_library();
       init_compact();
       init_alignment();
@@ -547,8 +728,8 @@
       var t = (s) => s.split("|")[lang] ?? s.split("|")[0];
       var el2 = (id) => document.getElementById(id);
       var btn = (key2, label, cls = "") => '<button class="' + cls + '" data-key="' + key2 + '">' + t(label) + "</button>";
-      var select = (id, values, labels, value) => '<select aria-label="' + id + '" id="' + id + '">' + values.map(
-        (v, i) => '<option value="' + v + '" ' + (v === value ? "selected" : "") + ">" + t(labels[i]) + "</option>"
+      var select = (id, values, labels2, value) => '<select aria-label="' + id + '" id="' + id + '">' + values.map(
+        (v, i) => '<option value="' + v + '" ' + (v === value ? "selected" : "") + ">" + t(labels2[i]) + "</option>"
       ).join("") + "</select>";
       document.documentElement.lang = ["en", "zh", "ja"][lang];
       var collections = ["Signature", "Studio", "Future"].map(
@@ -589,7 +770,7 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
         if (sources.length > d.sources.length) {
           el2("error").removeAttribute("data-note");
           el2("error").textContent = t(
-            "Source disconnected|\u5A92\u4F53\u6E90\u5DF2\u65AD\u5F00|\u63A5\u7D9A\u304C\u89E3\u9664\u3055\u308C\u307E\u3057\u305F"
+            "Reopen CastPhase on the disconnected tab|\u8BF7\u5728\u65AD\u5F00\u7684\u6807\u7B7E\u9875\u91CD\u65B0\u6388\u6743|\u5207\u65AD\u3057\u305F\u30BF\u30D6\u3067\u518D\u63A5\u7D9A\u3057\u3066\u304F\u3060\u3055\u3044"
           );
         }
         current = d;
@@ -598,7 +779,7 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
         const checks = sources.filter((s) => s.id !== d.ref && s.check);
         el2("verification").hidden = sources.length < 2;
         const checking = checks.some((s) => s.check.pending);
-        el2("verification").querySelector("button").disabled = checking || ["checking", "pause", "seek", "verify", "slow"].includes(
+        el2("verification").querySelector("button").disabled = checking || sources.some((s) => s.interrupted) || d.viewer && !d.viewer.playing || d.correction?.result === "verifying" || ["checking", "pause", "seek", "verify", "slow"].includes(
           d.correction?.phase
         );
         el2("verification").querySelector("small").textContent = checks.map(
@@ -617,7 +798,7 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
           add.classList.toggle("primary", sources.length < 2);
         }
         main.classList.toggle("paired", sources.length > 1);
-        el2("status").textContent = d.ref ? d.state + " \xB7 " + d.rate + " Hz" : t("Idle \xB7 local only|\u7A7A\u95F2 \xB7 \u4EC5\u672C\u5730|\u5F85\u6A5F\u4E2D \xB7 \u30ED\u30FC\u30AB\u30EB");
+        el2("status").textContent = d.ref ? t(labels[d.sessionHealth][1]) + " \xB7 " + d.rate + " Hz" + (d.highLoad ? " \xB7 " + t("High load|\u9AD8\u8D1F\u8F7D|\u9AD8\u8CA0\u8377") : "") : t("Idle \xB7 local only|\u7A7A\u95F2 \xB7 \u4EC5\u672C\u5730|\u5F85\u6A5F\u4E2D \xB7 \u30ED\u30FC\u30AB\u30EB");
         if (changed) {
           el2("guide").innerHTML = d.sources.length >= 2 ? "" : "<section><b>" + (d.ref ? "02 / 02" : "01 / 02") + "</b><h2>" + t(
             d.ref ? "Add commentary|\u6DFB\u52A0\u89E3\u8BF4|\u89E3\u8AAC\u3092\u8FFD\u52A0" : "Choose your picture|\u9009\u62E9\u53C2\u8003\u753B\u9762|\u57FA\u6E96\u6620\u50CF\u3092\u9078\u629E"
@@ -664,57 +845,25 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
             if (!reference && !wide)
               timelines.set(
                 card2,
-                mountAlignment(
-                  card2,
-                  t,
-                  (value) => void call("set", { id: s.id, key: "trim", value })
-                )
+                mountAlignment(card2, t, (op) => adjust(s, op))
               );
           }
           const card = el2("c" + s.id), q = (name) => card.querySelector(name);
           q("h2").textContent = s.title;
           q("output").textContent = s.applied.toFixed(1) + " ms";
           const status = q("strong");
-          const setStatus = (tone, label) => {
-            status.dataset.tone = tone;
-            status.textContent = label;
+          const setStatus = (tone2, label2) => {
+            status.dataset.tone = tone2;
+            status.textContent = label2;
           };
-          if (d.state !== "running") setStatus("error", d.state);
-          else if (s.interrupted) setStatus("error", t("Interrupted|\u4FE1\u53F7\u4E2D\u65AD|\u4E2D\u65AD"));
-          else if (reference) setStatus("reference", t("Reference|\u53C2\u8003|\u57FA\u6E96"));
-          else if (s.target > s.available * 1e3)
+          const [tone, label] = labels[s.condition];
+          setStatus(
+            tone,
+            t(label) + (s.condition === "buffering" && s.target > s.available * 1e3 ? " " + Math.ceil(s.target / 1e3 - s.available) + " s" : "")
+          );
+          if (s.condition === "acquiring" && d.mode === "video" && (!s.visual || !sources.find((a) => a.id === d.ref)?.visual))
             setStatus(
-              "warning",
-              t("Buffering|\u7F13\u51B2\u4E2D|\u84C4\u7A4D\u4E2D") + " " + Math.ceil(s.target / 1e3 - s.available) + " s"
-            );
-          else if (!s.auto) setStatus("neutral", t("Manual|\u624B\u52A8|\u624B\u52D5"));
-          else if (s.conflict) setStatus("warning", t("Conflict|\u8BC1\u636E\u51B2\u7A81|\u4E0D\u4E00\u81F4"));
-          else if (!s.stable) setStatus("analysis", t("Analyzing|\u5206\u6790\u4E2D|\u89E3\u6790\u4E2D"));
-          else if (["checking", "seek", "pause", "slow", "verify"].includes(
-            d.correction?.phase
-          ))
-            setStatus("warning", t("Correcting|\u6821\u6B63\u4E2D|\u8ABF\u6574\u4E2D"));
-          else if (d.viewer && !d.viewer.playing)
-            setStatus("warning", t("Buffering|\u7F13\u51B2\u4E2D|\u84C4\u7A4D\u4E2D"));
-          else if (s.ms + (d.viewer?.delay ?? 0) < -80)
-            setStatus("warning", t("Behind|\u89E3\u8BF4\u843D\u540E|\u9045\u5EF6"));
-          else if (s.ms + (d.viewer?.delay ?? 0) > 18e4)
-            setStatus("warning", t("Delay limit|\u8D85\u51FA\u5EF6\u8FDF\u8303\u56F4|\u9045\u5EF6\u4E0A\u9650"));
-          else if (Math.abs(s.target - s.applied) > 1)
-            setStatus("warning", t("Correcting|\u6821\u6B63\u4E2D|\u8ABF\u6574\u4E2D"));
-          else setStatus("success", t("Locked|\u5DF2\u9501\u5B9A|\u540C\u671F\u4E2D"));
-          if (!wide && !reference && !s.stable && s.auto && !s.interrupted && !s.conflict && s.target <= s.available * 1e3 && d.state === "running")
-            setStatus("analysis", t("Matching\u2026|\u5339\u914D\u4E2D\u2026|\u7167\u5408\u4E2D\u2026"));
-          if (!reference && s.auto && !s.conflict && d.state === "running" && !s.stable && !s.interrupted) {
-            if (s.condition === "holding")
-              setStatus("warning", t("Holding delay|\u4FDD\u6301\u4E0A\u6B21\u5EF6\u8FDF|\u9045\u5EF6\u7DAD\u6301"));
-            if (s.condition === "attention")
-              setStatus("warning", t("Check sources|\u8BF7\u68C0\u67E5\u6765\u6E90|\u5165\u529B\u3092\u78BA\u8A8D"));
-          }
-          if (s.interrupted) setStatus("error", t("Interrupted|\u4FE1\u53F7\u4E2D\u65AD|\u4E2D\u65AD"));
-          if (!reference && d.mode === "video" && (!s.visual || !sources.find((a) => a.id === d.ref)?.visual))
-            setStatus(
-              "analysis",
+              tone,
               t("Connect both with video|\u4E24\u8DEF\u9700\u5F00\u542F\u753B\u9762|\u4E21\u65B9\u306E\u6620\u50CF\u304C\u5FC5\u8981")
             );
           q("p").textContent = t("Buffer|\u7F13\u51B2|\u30D0\u30C3\u30D5\u30A1") + " " + s.available.toFixed(1) + " / 180 s \xB7 " + t("Target|\u76EE\u6807|\u76EE\u6A19") + " " + Math.round(s.target) + " ms";
@@ -737,19 +886,22 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
               );
             }
             q("[data-key=seek]").textContent = t("Rewind picture|\u56DE\u9000\u753B\u9762|\u6620\u50CF\u3092\u623B\u3059") + " " + (Math.abs(s.ms ?? 0) / 1e3).toFixed(2) + " s";
-            q("[data-key=seek]").hidden = !(!d.viewer && s.stable && s.ms < -80);
-            q("aside").textContent = (d.mode === "video" ? "" : s.audio?.background === false ? t("No steady background \xB7 |\u672A\u68C0\u6D4B\u5230\u6301\u7EED\u80CC\u666F \xB7 |\u74B0\u5883\u97F3\u4E0D\u8DB3 \xB7 ") : ["side", "cross"].includes(s.audio?.method) ? t("Center removed \xB7 |\u5DF2\u6D88\u9664\u5C45\u4E2D\u58F0 \xB7 |\u4E2D\u592E\u97F3\u9664\u53BB \xB7 ") : s.audio?.method === "broadband" ? t("Broadband agreement \xB7 |\u5BBD\u9891\u80CC\u666F\u4E00\u81F4 \xB7 |\u5E83\u5E2F\u57DF\u4E00\u81F4 \xB7 ") : t("Background mask \xB7 |\u80CC\u666F\u58F0\u7B5B\u9009 \xB7 |\u74B0\u5883\u97F3\u62BD\u51FA \xB7 ")) + t("Estimate|\u4F30\u7B97|\u63A8\u5B9A") + " " + (s.ms?.toFixed(1) ?? "\u2014") + " ms \xB7 " + t("Score \u2260 probability|\u8BC4\u5206\u975E\u6982\u7387|\u78BA\u7387\u3067\u306F\u306A\u3044") + " " + ((s.audio ?? s.video)?.score.toFixed(2) ?? "\u2014") + (d.mode !== "audio" && !s.motion ? t(" \xB7 No motion| \xB7 \u65E0\u6709\u6548\u753B\u9762\u53D8\u5316| \xB7 \u52D5\u304D\u306A\u3057") : "") + (!d.viewer && s.stable && s.ms < -80 ? t(
+            q("[data-key=seek]").hidden = !(!d.viewer && s.confirmed && s.ms < -80);
+            q("aside").textContent = (d.mode === "video" ? "" : s.audio?.background === false ? t("No steady background \xB7 |\u672A\u68C0\u6D4B\u5230\u6301\u7EED\u80CC\u666F \xB7 |\u74B0\u5883\u97F3\u4E0D\u8DB3 \xB7 ") : ["side", "cross"].includes(s.audio?.method) ? t("Center removed \xB7 |\u5DF2\u6D88\u9664\u5C45\u4E2D\u58F0 \xB7 |\u4E2D\u592E\u97F3\u9664\u53BB \xB7 ") : s.audio?.method === "broadband" ? t("Broadband agreement \xB7 |\u5BBD\u9891\u80CC\u666F\u4E00\u81F4 \xB7 |\u5E83\u5E2F\u57DF\u4E00\u81F4 \xB7 ") : t("Background mask \xB7 |\u80CC\u666F\u58F0\u7B5B\u9009 \xB7 |\u74B0\u5883\u97F3\u62BD\u51FA \xB7 ")) + t("Estimate|\u4F30\u7B97|\u63A8\u5B9A") + " " + (s.ms?.toFixed(1) ?? "\u2014") + " ms \xB7 " + t("Score \u2260 probability|\u8BC4\u5206\u975E\u6982\u7387|\u78BA\u7387\u3067\u306F\u306A\u3044") + " " + (s.confidence?.toFixed(2) ?? "\u2014") + (d.mode !== "audio" && !s.motion ? t(" \xB7 No motion| \xB7 \u65E0\u6709\u6548\u753B\u9762\u53D8\u5316| \xB7 \u52D5\u304D\u306A\u3057") : "") + (!d.viewer && s.confirmed && s.ms < -80 ? t(
               " \xB7 If DVR fails, pause the picture manually.| \xB7 \u65E0\u6CD5\u56DE\u9000\u65F6\u8BF7\u624B\u52A8\u6682\u505C\u753B\u9762\u3002| \xB7 \u624B\u52D5\u3067\u6620\u50CF\u3092\u4E00\u6642\u505C\u6B62\u3002"
             ) : "");
           }
           if (!wide && !reference)
-            q("aside").textContent = !d.viewer && s.stable && s.ms < -80 ? t(
+            q("aside").textContent = !d.viewer && s.confirmed && s.ms < -80 ? t(
               "No DVR? Pause the picture for the same duration.|\u4E0D\u652F\u6301\u56DE\u770B\u65F6\uFF0C\u8BF7\u6682\u505C\u753B\u9762\u76F8\u5E94\u65F6\u957F\u3002|\u5DFB\u304D\u623B\u305B\u306A\u3044\u5834\u5408\u306F\u540C\u3058\u6642\u9593\u3060\u3051\u6620\u50CF\u3092\u4E00\u6642\u505C\u6B62\u3002"
             ) : s.conflict ? t(
               "Audio and video disagree|\u58F0\u97F3\u548C\u753B\u9762\u4E0D\u4E00\u81F4|\u97F3\u58F0\u3068\u6620\u50CF\u304C\u4E00\u81F4\u3057\u307E\u305B\u3093"
             ) : s.auto && !s.stable ? t(
               d.mode === "video" ? "Looking for shared motion|\u5BFB\u627E\u5171\u540C\u753B\u9762|\u5171\u901A\u6620\u50CF\u3092\u691C\u51FA\u4E2D" : "Listening for shared background sound|\u8BC6\u522B\u5171\u540C\u80CC\u666F\u58F0|\u5171\u901A\u306E\u74B0\u5883\u97F3\u3092\u691C\u51FA\u4E2D"
             ) : s.auto ? t("Estimate|\u4F30\u7B97|\u63A8\u5B9A") + " " + (s.ms / 1e3).toFixed(3) + " s" : "";
+          if (!reference && s.auto) {
+            q("p").textContent += " \xB7 " + t("Residual|\u6B8B\u5DEE|\u6B8B\u5DEE") + " " + (s.residual == null ? "\u2014" : Math.round(s.residual) + " ms") + " \xB7 " + t("Trim|\u5FAE\u8C03|\u5FAE\u8ABF\u6574") + " " + Math.round(s.trim) + " ms";
+          }
           card.querySelectorAll("input").forEach((x) => {
             if (x.type !== "text" && document.activeElement !== x)
               x.value = s[x.dataset.key];
@@ -784,7 +936,12 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
             viewer: d.viewer,
             correction: d.correction,
             masterVolume: d.masterVolume,
-            ringMiB: d.sources.length * 181 * 48e3 * 8 / 1048576,
+            ringMiB: d.ringMiB,
+            sessionHealth: d.sessionHealth,
+            highLoad: d.highLoad,
+            generation: d.generation,
+            request: d.request,
+            epoch: d.epoch,
             outPeak: d.outPeak,
             context: d.state,
             Hz: d.rate,
@@ -794,14 +951,36 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
             events: d.events,
             channels: d.sources.map(
               (s) => Object.fromEntries(
-                "condition check resolution sampleRate channelCount t gaps available applied target audio video drift motion".split(" ").map((k) => [k, s[k]])
+                "condition confirmed executed ms committed trim residual confidence evidenceAge check resolution sampleRate channelCount t gaps available applied target audio video drift motion".split(" ").map((k) => [k, s[k]])
               )
             )
           };
           el2("diag").textContent = JSON.stringify(report, null, 2);
         }
       }
-      async function call(cmd, extra = {}) {
+      var client = crypto.randomUUID();
+      var seq = 0;
+      var revision = 0;
+      var queue = Promise.resolve();
+      function adjust(s, op) {
+        return call("align", {
+          op,
+          id: s.id,
+          instance: s.instance,
+          client,
+          seq: ++seq
+        });
+      }
+      function call(cmd, extra = {}) {
+        if (cmd === "set" && "id" in extra)
+          extra = {
+            ...extra,
+            instance: sources.find((s) => s.id === extra.id)?.instance
+          };
+        queue = queue.then(() => dispatch(cmd, extra));
+        return queue;
+      }
+      async function dispatch(cmd, extra) {
         try {
           const data = await chrome.runtime.sendMessage({
             to: "host",
@@ -809,12 +988,17 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
             ...extra
           });
           if (data?.error || !data) throw Error(data?.error ?? "No response");
+          if (cmd === "align" && data.ack !== extra.seq)
+            throw Error(t("Adjustment expired|\u8C03\u6574\u5DF2\u8FC7\u671F|\u64CD\u4F5C\u304C\u7121\u52B9\u3067\u3059"));
+          if (data.revision && data.revision <= revision && data.session === current?.session)
+            return;
+          revision = data.revision ?? 0;
           if (cmd === "stop" || cmd === "remove") sources = [];
           render(data);
           if (cmd === "add" && data.sources.length > 1) {
             const preset = findMix(data);
             if (preset && localStorage.remember === "true") {
-              await call("preset", preset);
+              await dispatch("preset", preset);
               if (preset.control && data.policy !== "auto") {
                 el2("error").dataset.note = "true";
                 el2("error").textContent = t(
@@ -826,6 +1010,14 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
         } catch (e) {
           el2("error").removeAttribute("data-note");
           const reason = String(e).replace(/^(Error: )+/, "");
+          if (["Preset mapping changed", "Stale adjustment", "Stale source"].includes(
+            reason
+          )) {
+            el2("error").textContent = t(
+              "Sources changed. Try again.|\u6765\u6E90\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u64CD\u4F5C\u3002|\u5165\u529B\u304C\u5909\u308F\u308A\u307E\u3057\u305F\u3002\u518D\u8A66\u884C\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
+            );
+            return;
+          }
           el2("error").textContent = reason === "Open CastPhase on a media tab" ? t(
             "Open CastPhase on the tab playing your media.|\u8BF7\u5728\u6B63\u5728\u64AD\u653E\u5A92\u4F53\u7684\u6807\u7B7E\u9875\u6253\u5F00 CastPhase\u3002|\u518D\u751F\u4E2D\u306E\u30BF\u30D6\u3067 CastPhase \u3092\u958B\u3044\u3066\u304F\u3060\u3055\u3044\u3002"
           ) : reason;
@@ -871,11 +1063,10 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
           return;
         }
         if (k === "load") {
-          if (!findMix(current)) {
+          if (!recall(current, t, (m) => void call("preset", m))) {
             el2("error").textContent = t("No saved mix|\u5C1A\u672A\u4FDD\u5B58|\u672A\u4FDD\u5B58");
             return;
           }
-          void call("preset", findMix(current));
           return;
         }
         if (k === "sink") {
@@ -892,7 +1083,14 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
           setTimeout(() => URL.revokeObjectURL(a.href), 1e3);
           return;
         }
-        if (["mute", "solo", "mono", "normalize", "auto"].includes(k))
+        if (k === "auto") {
+          void adjust(
+            sources.find((s) => s.id === id),
+            { kind: "toggle", value: 0 }
+          );
+          return;
+        }
+        if (["mute", "solo", "mono", "normalize"].includes(k))
           void call("set", {
             id,
             key: k,
@@ -926,7 +1124,15 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
           });
       };
       void call("get");
-      setInterval(() => void call("get"), 350);
+      var polling = false;
+      setInterval(() => {
+        if (!polling) {
+          polling = true;
+          void call("get").finally(() => {
+            polling = false;
+          });
+        }
+      }, 350);
     }
   });
   require_ui();

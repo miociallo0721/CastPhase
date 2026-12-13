@@ -7,6 +7,8 @@
   var lang = localStorage.lang ?? (navigator.language.startsWith("zh") ? "1" : navigator.language.startsWith("ja") ? "2" : "0");
   var t = (s) => s.split("|")[lang];
   var channel = new BroadcastChannel("castphase-" + location.hash.slice(1));
+  var renderedAt = 0;
+  var measured = 0;
   var displayed = 0;
   var fps = 0;
   var mark = performance.now();
@@ -56,6 +58,8 @@
             try {
               if (!ended) {
                 g.drawImage(frame, 0, 0);
+                renderedAt = Date.now();
+                measured = renderedAt - frame.timestamp / 1e3;
                 playing = true;
                 displayed++;
               }
@@ -109,7 +113,14 @@
     }
     const queued = frames.length ? Math.min(delay, Date.now() - frames[0].timestamp / 1e3) : 0;
     label.textContent = (playing ? t("Delayed video|\u5EF6\u8FDF\u753B\u9762|\u9045\u5EF6\u6620\u50CF") : t("Buffering|\u7F13\u51B2\u4E2D|\u84C4\u7A4D\u4E2D")) + " \xB7 " + ((playing ? delay : delay - queued) / 1e3).toFixed(2) + " s \xB7 " + canvas.width + "\xD7" + canvas.height + " \xB7 " + (bytes / 1048576).toFixed(1) + " MiB \xB7 " + fps + " fps";
-    channel.postMessage({ type: "progress", queued, bytes, playing });
+    channel.postMessage({
+      type: "progress",
+      queued,
+      bytes,
+      playing,
+      renderedAt,
+      measured
+    });
   }, 200);
   window.addEventListener("pagehide", () => stop(""));
   channel.postMessage({ type: "open" });

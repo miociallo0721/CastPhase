@@ -6,6 +6,8 @@ export function controlPlayer(action: string, key: string, seconds: number) {
     phase: string;
     until: number;
     retainedMs?: number;
+    errorMs?: number;
+    measurement?: "within" | "over" | "under" | "caught" | "external";
     recovery?: boolean;
   };
   const world = globalThis as typeof globalThis & { castPhaseTask?: Job };
@@ -23,6 +25,8 @@ export function controlPlayer(action: string, key: string, seconds: number) {
           phase: job.phase,
           until: job.until,
           retainedMs: job.retainedMs,
+          errorMs: job.errorMs,
+          measurement: job.measurement,
           recovery: job.recovery,
         }
       : { phase: "lost" };
@@ -102,31 +106,71 @@ export function controlPlayer(action: string, key: string, seconds: number) {
   let timer = 0,
     recoveryEnd = 0;
   let userChanged = false,
-    seenSeek = false;
-  const onSeeking = () => {
-    if (seenSeek) userChanged = true;
-    seenSeek = true;
-    if (recoveryEnd) finish("interrupted");
-  };
-  const changed = () => {
+    seenSeek = false,
+    ownPause = method === "pause";
+  function changed() {
     userChanged = true;
-    if (recoveryEnd) finish("interrupted");
-  };
-  if (method === "seek") {
-    el.addEventListener("pause", changed);
-    el.addEventListener("ratechange", onRate);
+    paused = false;
+    state.measurement = "external";
+    finish("interrupted");
+  }
+  function onSeeking() {
+    if (
+      method === "seek" &&
+      !seenSeek &&
+      !recoveryEnd &&
+      Math.abs(el.currentTime - target) < 0.3
+    ) {
+      seenSeek = true;
+      return;
+    }
+    // A live edge jump can also be an external seek. Do not fight either.
+    if (
+      method === "seek" &&
+      el.currentTime >=
+        start +
+          ((performance.now() - begun) / 1000) * rate -
+          seconds * rate * 0.55
+    ) {
+      state.measurement = "caught";
+      finish("caught");
+    } else changed();
+  }
+  function onPause() {
+    if (ownPause) {
+      ownPause = false;
+      return;
+    }
+    changed();
   }
   function onRate() {
-    if (el.playbackRate !== ownedRate) changed();
+    if (el.playbackRate !== (ownedRate || rate)) changed();
   }
-  el.addEventListener("seeking", onSeeking);
+  function onPlay() {
+    if (paused) changed();
+  }
+  function lost() {
+    paused = false;
+    finish("lost");
+  }
+  const handlers = {
+    seeking: onSeeking,
+    pause: onPause,
+    ratechange: onRate,
+    play: onPlay,
+    emptied: lost,
+    ended: lost,
+  };
+  for (const [name, handler] of Object.entries(handlers))
+    el.addEventListener(name, handler);
+  window.addEventListener?.("pagehide", lost);
   function finish(result: string) {
     if (!owned) return;
     owned = false;
     clearInterval(timer);
-    el.removeEventListener("seeking", onSeeking);
-    el.removeEventListener("pause", changed);
-    el.removeEventListener("ratechange", onRate);
+    for (const [name, handler] of Object.entries(handlers))
+      el.removeEventListener(name, handler);
+    window.removeEventListener?.("pagehide", lost);
     state.stop = () => {};
     state.phase = result;
     restore();
@@ -149,8 +193,16 @@ export function controlPlayer(action: string, key: string, seconds: number) {
   }
   timer = window.setInterval(() => {
     const elapsed = performance.now() - begun;
+    if (elapsed > duration + 18500) {
+      finish("timeout");
+      return;
+    }
     if (!el.isConnected || el.ended) {
       finish("lost");
+      return;
+    }
+    if (el.playbackRate !== (ownedRate || rate) || (!paused && el.paused)) {
+      changed();
       return;
     }
     if (state.phase === "pause" && !el.paused) {
@@ -179,12 +231,24 @@ export function controlPlayer(action: string, key: string, seconds: number) {
       restore();
     }
     if (elapsed < duration + 2100) return;
-    if (el.seeking && elapsed < duration + 6000) return;
+    if (el.seeking || el.readyState < 2) {
+      if (elapsed >= duration + 6000) finish("timeout");
+      return;
+    }
     const retained = (start + (elapsed / 1000) * rate - el.currentTime) / rate;
     state.retainedMs = Math.round(retained * 1000);
     // A seek stalls presentation while the player refills. Only auto alignment
     // may recover a bounded excess. Explicit rewind never changes the rate.
     const excess = retained - seconds;
+    state.errorMs = Math.round(excess * 1000);
+    state.measurement =
+      retained < seconds * 0.55
+        ? "caught"
+        : excess > 0.08
+          ? "over"
+          : excess < -0.08
+            ? "under"
+            : "within";
     if (recoveryEnd) {
       if (elapsed < recoveryEnd && excess > 0.04) return;
     } else if (

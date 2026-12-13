@@ -99,7 +99,18 @@ if(voice){
   p[i]=call+bed;right[i]=call+bed*.3
  }
 }
-await c.resume();const s=c.createBufferSource();s.buffer=b;s.loop=true;s.connect(c.destination);s.start(c.currentTime+.25,(Date.now()/1000%40+.25+${req.url === "/a" ? 0 : 0.75})%40)}
+await c.resume()
+let source
+window.schedule=(start)=>{
+ if(source)source.stop()
+ const s=source=c.createBufferSource();s.buffer=b;s.loop=true;s.connect(c.destination)
+ const at=c.currentTime,wall=Date.now()
+ window.sourceClock=()=>({slipMs:Math.round((c.currentTime-at)*1000-(Date.now()-wall)),latency:c.outputLatency})
+ const when=start??wall+250
+ s.start(at+(when-wall)/1000,(when/1000%40+${req.url === "/a" ? 0 : 0.75})%40)
+}
+window.schedule()}
+
 </script>`);
 });
 server.listen(0, "127.0.0.1");
@@ -202,6 +213,26 @@ try {
         if (fn(d)) return d;
         await sleep(300);
       }
+      console.log(
+        "Deadline",
+        d.request,
+        d.cost,
+        d.events,
+        d.sources.map((s) => [
+          s.t,
+          s.watermarks,
+          s.gaps,
+          s.rms,
+          s.audio?.peak,
+          s.target,
+          s.applied,
+        ]),
+        await Promise.all(
+          [pic, voice].map((p) =>
+            p.evaluate(() => document.querySelector("video").currentTime),
+          ),
+        ),
+      );
       throw Error(
         JSON.stringify([
           d.correction,
@@ -267,6 +298,7 @@ try {
     );
     await send("reset");
     await wait((d) => d.sources[1].stable && d.sources[1].ms < -900);
+    const startCorrection = Date.now();
     await panel.click("[data-action=auto]");
     console.log("realigning");
     await sleep(500);
@@ -293,7 +325,19 @@ try {
     const synced = await wait(
       (d) => d.sources[1].stable && Math.abs(d.sources[1].ms) < 160,
     );
-    console.log("after seek", synced.sources[1].ms);
+    console.log(
+      "after seek",
+      synced.sources[1].ms,
+      "elapsed",
+      Date.now() - startCorrection,
+      "ms",
+      synced.correction.result,
+    );
+    assert(
+      ["aligned", "partial"].includes(synced.correction.result) ||
+        synced.correction.result === "verifying",
+    );
+
     await pic.evaluate(
       () => (document.querySelector("video").currentTime += 1.5),
     );
@@ -312,6 +356,18 @@ try {
     for (const name of ["a", "b"]) await connect(name);
     await panel.bringToFront();
     await panel.screenshot({ path: "assets/acquire.png" });
+    if (process.env.CLOCKED) {
+      const at = Date.now() + 600;
+      await Promise.all(
+        c
+          .pages()
+          .filter((p) => p.url().startsWith("http://127."))
+          .map((p) => p.evaluate((at) => window.schedule(at), at)),
+      );
+      await panel.evaluate(() =>
+        chrome.runtime.sendMessage({ to: "host", cmd: "reset" }),
+      );
+    }
     if (visual) await panel.selectOption("#mode", "video");
     if (process.env.SHOTS) {
       const ui = await c.newPage();
@@ -388,6 +444,15 @@ try {
       JSON.parse(await panel.locator("#diag").textContent());
 
     console.log(JSON.stringify(locked));
+    console.log(
+      "Source clocks",
+      await Promise.all(
+        c
+          .pages()
+          .filter((p) => p.url().startsWith("http://127."))
+          .map((p) => p.evaluate(() => window.sourceClock?.())),
+      ),
+    );
     assert(
       visual
         ? Math.abs(locked.channels[1].applied - 800) <= 200
@@ -413,7 +478,14 @@ try {
           JSON.parse(document.querySelector("#diag").textContent).channels[1]
             .check?.pending === false,
       );
-      console.log("Read-only check", (await read()).sources[1].check);
+      const checked = (await read()).sources[1].check;
+      console.log("Read-only check", checked);
+      assert(
+        Number.isFinite(checked.residual) &&
+          checked.request > before.request &&
+          checked.epoch > before.epoch,
+      );
+      assert(checked.watermarks.every((t) => t > before.sources[1].t));
       await panel.click("#sourcesMenu summary");
       await panel
         .locator("#sourcesMenu div button")
@@ -450,13 +522,14 @@ try {
       const held = (await diag()).channels[1];
       await sleep(2000);
       assert.equal((await diag()).channels[1].target, held.target);
+      const resume = Date.now();
       await input.evaluate(() => (window.freeze = false));
       await panel.waitForFunction(
         () =>
           JSON.parse(document.querySelector("#diag").textContent).channels[1]
             .condition === "locked",
       );
-      console.log("HELD AND RECOVERED", held.target);
+      console.log("HELD AND RECOVERED", held.target, Date.now() - resume);
     }
     if (Number(process.env.LIVE_SECONDS) > 0) {
       const end = Date.now() + Number(process.env.LIVE_SECONDS) * 1000;
@@ -523,6 +596,62 @@ try {
           { timeout: 4000 },
         );
       }
+      await input.fill("0.750s");
+      await input.press("Enter");
+      await expectDelay(750);
+      await popupPage.locator('[data-step="100"]').evaluate((b) => {
+        for (let i = 0; i < 3; i++) b.click();
+      });
+      await expectDelay(1050);
+      const bump = (page) =>
+        page.evaluate(async () => {
+          const send = (fields) =>
+            chrome.runtime.sendMessage({ to: "host", ...fields });
+          const { id, instance } = (await send({ cmd: "get" })).sources[1];
+          const operation = {
+            cmd: "align",
+            id,
+            instance,
+            seq: 1,
+            client: crypto.randomUUID(),
+            op: { kind: "delta", value: 50 },
+          };
+          const result = await send(operation);
+          await send(operation);
+          return result.ack;
+        });
+      assert.deepEqual(
+        await Promise.all([bump(panel), bump(popupPage)]),
+        [1, 1],
+      );
+      await expectDelay(1150);
+      await control.press("Home");
+      await expectDelay(0);
+      await input.fill("1.050s");
+      await input.press("Enter");
+      await expectDelay(1050);
+      await input.fill("+100ms");
+      await input.press("Enter");
+      await expectDelay(1150);
+      await control.evaluate((el) => {
+        for (let i = 0; i < 10; i++)
+          el.dispatchEvent(
+            new KeyboardEvent("keydown", {
+              key: "ArrowLeft",
+              shiftKey: true,
+              repeat: true,
+            }),
+          );
+      });
+      await expectDelay(1140);
+      await popupPage.locator("[data-key=auto]").evaluate((el) => {
+        el.click();
+        el.click();
+      });
+      await popupPage.waitForFunction(
+        () => document.querySelector(".adjust input").value === "1.140",
+      );
+      await expectDelay(1140);
       await input.fill("320ms");
       await input.press("Enter");
       await expectDelay(320);

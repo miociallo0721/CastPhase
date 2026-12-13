@@ -42,10 +42,46 @@ function exercise(action, stall, interrupt) {
     timer?.();
   };
   assert.equal(run(action).phase, "seek");
+  video.dispatchEvent(new Event("seeking"));
+  if (
+    interrupt === "early" ||
+    interrupt === "verify" ||
+    interrupt === "pause" ||
+    interrupt === "removed" ||
+    interrupt === "buffer"
+  ) {
+    while (
+      now < (interrupt === "early" ? 100 : interrupt === "buffer" ? 2200 : 1200)
+    )
+      advance();
+    if (interrupt === "removed") video.isConnected = false;
+    else if (interrupt === "buffer") video.readyState = 1;
+    else if (interrupt === "pause") {
+      video.paused = true;
+      video.dispatchEvent(new Event("pause"));
+    } else if (interrupt === "early") video.dispatchEvent(new Event("seeking"));
+    else {
+      video.playbackRate = 1.2;
+      video.dispatchEvent(new Event("ratechange"));
+    }
+    if (timer) advance();
+    assert(!timer);
+    assert.equal(
+      run("poll").phase,
+      interrupt === "removed" ? "lost" : "interrupted",
+    );
+    assert.equal(video.playbackRate, interrupt === "verify" ? 1.2 : 1);
+    if (interrupt === "pause") assert(video.paused);
+    return;
+  }
   while (now < 2200) advance();
   if (action === "seek" || stall > 600 || stall < 100) {
     assert.equal(video.playbackRate, 1);
-    assert.equal(run("poll").phase, "done");
+    const result = run("poll");
+    assert.equal(result.phase, "done");
+    assert.equal(result.measurement, stall > 80 ? "over" : "within");
+    assert.equal(result.errorMs, stall);
+    assert.equal(result.retainedMs, 1000 + stall);
     return;
   }
   assert.equal(video.playbackRate, 1.05);
@@ -64,6 +100,10 @@ function exercise(action, stall, interrupt) {
 }
 for (const interruption of [undefined, "cancel", "rate", "seek"])
   exercise("auto", 300, interruption);
+for (const phase of ["early", "verify", "pause", "removed", "buffer"])
+  exercise("auto", 300, phase);
+for (const stall of [200, 400, 500, 700, 800, 1000, 1500, 2000])
+  exercise("auto", stall);
 exercise("auto", 0);
 exercise("auto", 900);
 exercise("seek", 300);

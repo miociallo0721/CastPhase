@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { Continuity, condition } from "../src/continuity";
+import { Continuity } from "../src/continuity";
 import { Focus } from "../src/focus";
 import { budget } from "../src/video";
 const line = new Continuity();
@@ -15,6 +15,37 @@ for (let i = 0; i < 24; i++)
   line.accept(12000 + i * 1000, -1200 + i * 2, false);
 assert.equal(line.drift, 2);
 assert(Math.abs(line.value + 1154) < 4);
+import { sessionHealth } from "../src/health";
+function condition(
+  reading: typeof state & { ms?: number },
+  now: number,
+  picture = 0,
+) {
+  const r = {
+    id: 1,
+    t: 0,
+    confirmedAt: 0,
+    auto: true,
+    trim: 0,
+    startedAt: 0,
+    signed: 0,
+    applied: 0,
+    target: 0,
+    available: 0,
+  };
+  return sessionHealth([r, { ...r, ...reading, id: 2 }], {
+    now,
+    ref: 1,
+    picture,
+    running: true,
+    correcting: false,
+    verifying: false,
+    attention: false,
+    loading: false,
+    clock: 0,
+    videoOnly: false,
+  }).health;
+}
 const state = { stable: false, confirmedAt: 1000, auto: true };
 assert.equal(condition(state, 2000), "holding");
 assert.equal(condition(state, 62000), "attention");

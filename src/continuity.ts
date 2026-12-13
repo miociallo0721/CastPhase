@@ -57,14 +57,3 @@ export class Continuity {
     return true;
   }
 }
-export function condition(s: any, now: number, picture = 0) {
-  if (s.interrupted || s.conflict) return "attention";
-  if (!s.auto) return "manual";
-  if (s.stable) {
-    if (s.ms + picture < -80 || s.ms + picture > 180000) return "attention";
-    return Math.abs(s.target - s.applied) > 1 ? "matching" : "locked";
-  }
-  if (s.confirmedAt)
-    return now - s.confirmedAt > 60000 ? "attention" : "holding";
-  return now - s.startedAt > 60000 ? "attention" : "matching";
-}

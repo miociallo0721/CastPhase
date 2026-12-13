@@ -74,6 +74,7 @@
         next = 0;
         fade = 0;
         mono = false;
+        blend = 0;
         block = new Float32Array(120);
         side = new Float32Array(120);
         sideSum = 0;
@@ -99,8 +100,8 @@
           const [l, r = l] = inputs[0], out = outputs[0];
           for (let i = 0; i < out[0].length; i++) {
             const a = l?.[i] ?? 0, b = r?.[i] ?? 0, v = (a + b) * 0.5, pos = this.written % this.cap;
-            this.ring[pos * 2] = this.mono ? v : a;
-            this.ring[pos * 2 + 1] = this.mono ? v : b;
+            this.ring[pos * 2] = a;
+            this.ring[pos * 2 + 1] = b;
             if (!this.fade && this.target !== this.delay && this.written >= this.target) {
               this.next = this.target;
               this.fade = 2400;
@@ -108,6 +109,11 @@
             for (let j = 0; j < 2; j++) {
               const old = this.ring[(pos - this.delay + this.cap) % this.cap * 2 + j];
               out[j][i] = this.fade ? old + (this.ring[(pos - this.next + this.cap) % this.cap * 2 + j] - old) * (1 - this.fade / 2400) : old;
+            }
+            this.blend = this.mono ? Math.min(1, this.blend + 1 / 256) : Math.max(0, this.blend - 1 / 256);
+            if (this.blend) {
+              const mid = (out[0][i] + out[1][i]) * 0.5;
+              for (let j = 0; j < 2; j++) out[j][i] += (mid - out[j][i]) * this.blend;
             }
             if (this.fade && !--this.fade) this.delay = this.next;
             this.written++;
@@ -131,7 +137,8 @@
                   rms: Math.sqrt(this.energy / 960),
                   peak: this.peak,
                   available: Math.min(180, this.written / sampleRate),
-                  applied: this.delay / 48
+                  fading: this.fade > 0,
+                  applied: this.delay * 1e3 / sampleRate
                 });
                 this.energy = this.peak = 0;
               }

@@ -15,6 +15,7 @@ class Line extends AudioWorkletProcessor {
   next = 0;
   fade = 0;
   mono = false;
+  blend = 0;
   block = new Float32Array(120);
   side = new Float32Array(120);
   sideSum = 0;
@@ -44,8 +45,8 @@ class Line extends AudioWorkletProcessor {
         b = r?.[i] ?? 0,
         v = (a + b) * 0.5,
         pos = this.written % this.cap;
-      this.ring[pos * 2] = this.mono ? v : a;
-      this.ring[pos * 2 + 1] = this.mono ? v : b;
+      this.ring[pos * 2] = a;
+      this.ring[pos * 2 + 1] = b;
       if (
         !this.fade &&
         this.target !== this.delay &&
@@ -63,6 +64,14 @@ class Line extends AudioWorkletProcessor {
               old) *
               (1 - this.fade / 2400)
           : old;
+      }
+      // Matrix after both taps. Never bake mixer settings into the history.
+      this.blend = this.mono
+        ? Math.min(1, this.blend + 1 / 256)
+        : Math.max(0, this.blend - 1 / 256);
+      if (this.blend) {
+        const mid = (out[0][i] + out[1][i]) * 0.5;
+        for (let j = 0; j < 2; j++) out[j][i] += (mid - out[j][i]) * this.blend;
       }
       if (this.fade && !--this.fade) this.delay = this.next;
       this.written++;
@@ -86,7 +95,8 @@ class Line extends AudioWorkletProcessor {
             rms: Math.sqrt(this.energy / 960),
             peak: this.peak,
             available: Math.min(180, this.written / sampleRate),
-            applied: this.delay / 48,
+            fading: this.fade > 0,
+            applied: (this.delay * 1000) / sampleRate,
           });
           this.energy = this.peak = 0;
         }

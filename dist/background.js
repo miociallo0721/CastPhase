@@ -33,6 +33,8 @@
         phase: job.phase,
         until: job.until,
         retainedMs: job.retainedMs,
+        errorMs: job.errorMs,
+        measurement: job.measurement,
         recovery: job.recovery
       } : { phase: "lost" };
     const media = Array.from(
@@ -87,31 +89,58 @@
       paused = false;
     };
     let timer = 0, recoveryEnd = 0;
-    let userChanged = false, seenSeek = false;
-    const onSeeking = () => {
-      if (seenSeek) userChanged = true;
-      seenSeek = true;
-      if (recoveryEnd) finish("interrupted");
-    };
-    const changed = () => {
+    let userChanged = false, seenSeek = false, ownPause = method === "pause";
+    function changed() {
       userChanged = true;
-      if (recoveryEnd) finish("interrupted");
-    };
-    if (method === "seek") {
-      el.addEventListener("pause", changed);
-      el.addEventListener("ratechange", onRate);
+      paused = false;
+      state.measurement = "external";
+      finish("interrupted");
+    }
+    function onSeeking() {
+      if (method === "seek" && !seenSeek && !recoveryEnd && Math.abs(el.currentTime - target) < 0.3) {
+        seenSeek = true;
+        return;
+      }
+      if (method === "seek" && el.currentTime >= start + (performance.now() - begun) / 1e3 * rate - seconds * rate * 0.55) {
+        state.measurement = "caught";
+        finish("caught");
+      } else changed();
+    }
+    function onPause() {
+      if (ownPause) {
+        ownPause = false;
+        return;
+      }
+      changed();
     }
     function onRate() {
-      if (el.playbackRate !== ownedRate) changed();
+      if (el.playbackRate !== (ownedRate || rate)) changed();
     }
-    el.addEventListener("seeking", onSeeking);
+    function onPlay() {
+      if (paused) changed();
+    }
+    function lost() {
+      paused = false;
+      finish("lost");
+    }
+    const handlers = {
+      seeking: onSeeking,
+      pause: onPause,
+      ratechange: onRate,
+      play: onPlay,
+      emptied: lost,
+      ended: lost
+    };
+    for (const [name, handler] of Object.entries(handlers))
+      el.addEventListener(name, handler);
+    window.addEventListener?.("pagehide", lost);
     function finish(result) {
       if (!owned) return;
       owned = false;
       clearInterval(timer);
-      el.removeEventListener("seeking", onSeeking);
-      el.removeEventListener("pause", changed);
-      el.removeEventListener("ratechange", onRate);
+      for (const [name, handler] of Object.entries(handlers))
+        el.removeEventListener(name, handler);
+      window.removeEventListener?.("pagehide", lost);
       state.stop = () => {
       };
       state.phase = result;
@@ -135,8 +164,16 @@
     }
     timer = window.setInterval(() => {
       const elapsed = performance.now() - begun;
+      if (elapsed > duration + 18500) {
+        finish("timeout");
+        return;
+      }
       if (!el.isConnected || el.ended) {
         finish("lost");
+        return;
+      }
+      if (el.playbackRate !== (ownedRate || rate) || !paused && el.paused) {
+        changed();
         return;
       }
       if (state.phase === "pause" && !el.paused) {
@@ -156,10 +193,15 @@
         restore();
       }
       if (elapsed < duration + 2100) return;
-      if (el.seeking && elapsed < duration + 6e3) return;
+      if (el.seeking || el.readyState < 2) {
+        if (elapsed >= duration + 6e3) finish("timeout");
+        return;
+      }
       const retained = (start + elapsed / 1e3 * rate - el.currentTime) / rate;
       state.retainedMs = Math.round(retained * 1e3);
       const excess = retained - seconds;
+      state.errorMs = Math.round(excess * 1e3);
+      state.measurement = retained < seconds * 0.55 ? "caught" : excess > 0.08 ? "over" : excess < -0.08 ? "under" : "within";
       if (recoveryEnd) {
         if (elapsed < recoveryEnd && excess > 0.04) return;
       } else if (!userChanged && action === "auto" && method === "seek" && rate === 1 && el.playbackRate === rate && !el.paused && !el.seeking && el.readyState >= 3 && excess > 0.1 && excess <= 0.6) {
@@ -288,9 +330,14 @@
             locked: ["\u2713", "#277553"],
             attention: ["!", "#995100"],
             holding: ["\u2161", "#795D31"],
-            matching: ["\u2026", "#506BA6"],
+            acquiring: ["\u2026", "#506BA6"],
+            verifying: ["?", "#506BA6"],
+            correcting: ["\u2194", "#995100"],
+            buffering: ["\u2026", "#995100"],
+            interrupted: ["!", "#B83B4B"],
+            conflict: ["!", "#995100"],
             manual: ["M", "#595365"],
-            pair: ["1", "#506BA6"]
+            pairing: ["1", "#506BA6"]
           };
           const [text, color] = entry[d.state] ?? ["", "#506BA6"];
           Promise.all([

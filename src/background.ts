@@ -115,9 +115,14 @@ chrome.runtime.onMessage.addListener((d, s, reply) => {
       locked: ["✓", "#277553"],
       attention: ["!", "#995100"],
       holding: ["Ⅱ", "#795D31"],
-      matching: ["…", "#506BA6"],
+      acquiring: ["…", "#506BA6"],
+      verifying: ["?", "#506BA6"],
+      correcting: ["↔", "#995100"],
+      buffering: ["…", "#995100"],
+      interrupted: ["!", "#B83B4B"],
+      conflict: ["!", "#995100"],
       manual: ["M", "#595365"],
-      pair: ["1", "#506BA6"],
+      pairing: ["1", "#506BA6"],
     };
     const [text, color] = entry[d.state] ?? ["", "#506BA6"];
     Promise.all([
