@@ -47,3 +47,6 @@ Use `npm run soak` for accelerated worklet simulation. `LIVE_SECONDS=10800` runs
 Keep changes focused. Include a reproducible case and preserve existing confidence checks. Format touched files with Prettier. Avoid remote scripts, new permissions and persistent media. Review dependency licenses and run `npm audit` when updating packages. Never include private media or tab information in issues.
 
 Version tags run the verification workflow. GitHub Releases distribute the extension ZIP. No browser store publication is configured.
+
+
+Build the tagged commit with Node 24 and Info-ZIP. Commit both dist and the reproducible ZIP. CI compares a clean rebuild against both tracked outputs. A matching vX.Y.Z tag runs the release job after all checks. It checks the manifest version, CI digest and tracked bytes before attaching the verified archive and its SHA256SUMS to a draft. Existing assets are downloaded and compared, never silently replaced. Publish the draft only after verification. The former release-event uploader has been removed.

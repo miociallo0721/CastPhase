@@ -29,6 +29,10 @@
         acquiring: ["analysis", "Matching\u2026|\u5339\u914D\u4E2D\u2026|\u7167\u5408\u4E2D\u2026"],
         buffering: ["warning", "Buffering|\u7F13\u51B2\u4E2D|\u84C4\u7A4D\u4E2D"],
         locked: ["success", "Locked|\u5DF2\u9501\u5B9A|\u540C\u671F\u4E2D"],
+        grace: [
+          "neutral",
+          "Recent lock \xB7 rechecking|\u4E0A\u6B21\u5DF2\u540C\u6B65 \xB7 \u590D\u6838\u4E2D|\u76F4\u524D\u306E\u540C\u671F\u3092\u518D\u78BA\u8A8D\u4E2D"
+        ],
         holding: ["warning", "Holding delay|\u4FDD\u6301\u4E0A\u6B21\u5EF6\u8FDF|\u9045\u5EF6\u7DAD\u6301"],
         correcting: ["warning", "Correcting|\u6821\u6B63\u4E2D|\u8ABF\u6574\u4E2D"],
         verifying: ["analysis", "Verifying|\u590D\u6838\u4E2D|\u78BA\u8A8D\u4E2D"],
@@ -570,7 +574,9 @@
         c.measurement === "over" && c.result === "verifying" ? t("Extra rewind|\u989D\u5916\u56DE\u9000|\u8D85\u904E") + " " + c.errorMs + " ms" : "",
         c.rewind != null ? "DVR " + c.rewind.toFixed(1) + " s" : "",
         c.encrypted ? "EME" : "",
-        d.videoError === "cancelled" ? t(
+        d.videoError === "source" ? t(
+          "Picture not verified. Share the original picture tab or reconnect with picture capture.|\u65E0\u6CD5\u6838\u9A8C\u753B\u9762\u3002\u8BF7\u5171\u4EAB\u539F\u753B\u9762\u6807\u7B7E\u9875\uFF0C\u6216\u91CD\u8FDE\u65F6\u5F00\u542F\u753B\u9762\u6355\u83B7\u3002|\u5143\u306E\u6620\u50CF\u30BF\u30D6\u3092\u5171\u6709\u3059\u308B\u304B\u3001\u6620\u50CF\u53D6\u5F97\u3092\u6709\u52B9\u306B\u3057\u3066\u518D\u63A5\u7D9A\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
+        ) : d.videoError === "cancelled" ? t(
           "Sharing cancelled or denied|\u5DF2\u53D6\u6D88\u6216\u672A\u6388\u6743\u5171\u4EAB|\u5171\u6709\u304C\u30AD\u30E3\u30F3\u30BB\u30EB\u307E\u305F\u306F\u62D2\u5426\u3055\u308C\u307E\u3057\u305F"
         ) : d.videoError === "tab-only" ? t(
           "Select a browser tab|\u53EA\u80FD\u5171\u4EAB\u6D4F\u89C8\u5668\u6807\u7B7E\u9875|\u30BF\u30D6\u3092\u9078\u629E\u3057\u3066\u304F\u3060\u3055\u3044"
@@ -1057,7 +1063,7 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
           if (!reference) {
             if (!wide)
               timelines.get(card)?.(
-                d.viewer?.playing ? { ...s, base: s.signed + d.viewer.delay } : s
+                d.viewer?.outputDelay ? { ...s, base: s.signed + d.viewer.outputDelay } : s
               );
             else {
               const trim = q("[data-key=trim]");
@@ -1125,6 +1131,8 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
             correction: d.correction,
             masterVolume: d.masterVolume,
             ringMiB: d.ringMiB,
+            maxSources: d.maxSources,
+            mediaBudgetMiB: d.mediaBudgetMiB,
             sessionHealth: d.sessionHealth,
             highLoad: d.highLoad,
             generation: d.generation,
@@ -1139,7 +1147,7 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
             events: d.events,
             channels: d.sources.map(
               (s) => Object.fromEntries(
-                "condition confirmed executed ms committed trim residual confidence evidenceAge check resolution sampleRate channelCount t gaps pages available applied target audio video drift motion".split(" ").map((k) => [k, s[k]])
+                "condition confirmed executed ms committed trim residual confidence evidenceAge evidenceLimit check resolution sampleRate channelCount t gaps pages available applied target audio video drift motion".split(" ").map((k) => [k, s[k]])
               )
             )
           };
@@ -1214,7 +1222,9 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
             );
             return;
           }
-          el2("error").textContent = reason === "Open CastPhase on a media tab" ? t(
+          el2("error").textContent = reason === "Source limit" ? t(
+            "Four sources connected. Release one to continue.|\u6700\u591A\u8FDE\u63A5\u56DB\u8DEF\uFF0C\u8BF7\u5148\u65AD\u5F00\u4E00\u8DEF\u3002|\u6700\u59274\u5165\u529B\u3067\u3059\u30021\u3064\u89E3\u9664\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
+          ) : reason === "Open CastPhase on a media tab" ? t(
             "Open CastPhase on the tab playing your media.|\u8BF7\u5728\u6B63\u5728\u64AD\u653E\u5A92\u4F53\u7684\u6807\u7B7E\u9875\u6253\u5F00 CastPhase\u3002|\u518D\u751F\u4E2D\u306E\u30BF\u30D6\u3067 CastPhase \u3092\u958B\u3044\u3066\u304F\u3060\u3055\u3044\u3002"
           ) : reason;
         }

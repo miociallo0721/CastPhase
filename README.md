@@ -25,6 +25,8 @@ Close the popup and keep watching. Choose **Mix** to hear both feeds, **Original
 
 <br clear="both">
 
+Connect up to four tabs. When sharing a picture on demand, a small black-and-white marker briefly appears on the reference tab. If verification fails, reopen CastPhase on the picture tab or enable video capture when pairing. **Recent lock · rechecking** means the previous delay is playing while fresh evidence is pending.
+
 **Sync details** shows applied delay, estimated residual, trim and available playback history. The audio buffer shrinks after 30 seconds of stable playback. If a larger delay later needs more history, the current sound continues until the buffer fills. Auto keeps tracking while you fine-tune.
 
 ## If the timing feels off

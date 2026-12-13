@@ -11,6 +11,12 @@ export class Relay {
   private closed = false;
   playing = false;
   displayedSince = 0;
+  // Keep the last acknowledged tap until the decoder actually presents
+  // a frame for the new delay. Initial buffering has no previous tap.
+  outputDelay = 0;
+  private surplusSince = 0;
+  private lastObservation = 0;
+  private pending = false;
   private shortfalls = 0;
   private health = "";
   reportHealth(health: string) {
@@ -18,23 +24,47 @@ export class Relay {
     this.health = health;
     this.channel.postMessage({ type: "health", health });
   }
-  // Only grow on consecutive confirmed measurements. Keep the old picture
-  // on screen while the decoder accumulates the missing time.
-  follow(ms: number | undefined) {
-    if (!this.playing || ms == null || ms <= this.delay + 80 || ms > 180000) {
-      this.shortfalls = 0;
+  follow(ms: number | undefined, now = Date.now()) {
+    if (now - this.lastObservation > 5500)
+      this.surplusSince = this.shortfalls = 0;
+    this.lastObservation = now;
+    if (
+      !this.playing ||
+      this.pending ||
+      ms == null ||
+      !Number.isFinite(ms) ||
+      Math.abs(ms) > 180000
+    ) {
+      this.surplusSince = this.shortfalls = 0;
       return;
     }
-    if (++this.shortfalls < 2) return;
+    let delay: number;
+    const growing = ms > this.delay + 80;
+    if (growing) {
+      this.surplusSince = 0;
+      if (++this.shortfalls < 2) return;
+      delay = Math.min(180000, Math.ceil(ms + 120));
+    } else {
+      this.shortfalls = 0;
+      // Drain gradually through the decoder, retaining prediction headroom.
+      const floor = Math.max(250, Math.ceil(ms + 160));
+      if (this.delay - floor < 500) {
+        this.surplusSince = 0;
+        return;
+      }
+      this.surplusSince ||= now;
+      if (now - this.surplusSince < 15000) return;
+      delay = Math.max(floor, this.delay - 40);
+    }
     this.shortfalls = 0;
-    const delay = Math.min(180000, Math.ceil(ms + 120));
     const { width, height, fps } = this.stats;
     const plan = budget(width, height, fps, delay);
     if (!plan.allowed) return this.end("memory");
     this.health = "";
     this.delay = delay;
     this.stats.limit = plan.limit;
-    this.playing = false;
+    this.pending = true;
+    if (growing) this.playing = false;
     this.channel.postMessage({ type: "extend", delay, ...plan });
   }
   stats = {
@@ -75,9 +105,15 @@ export class Relay {
         this.stats.renderedAt = data.renderedAt;
         this.stats.measured = data.measured;
         this.stats.bytes = data.bytes;
-        if (data.playing && !this.playing) {
+        if (
+          data.playing &&
+          data.renderedAt > 0 &&
+          (!this.playing || this.pending)
+        ) {
+          if (!this.playing) this.displayedSince = Date.now();
+          this.outputDelay = this.delay;
+          this.pending = false;
           this.playing = true;
-          this.displayedSince = Date.now();
           ready();
         }
       }

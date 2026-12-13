@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { sessionHealth, type Reading } from "../src/health";
-import { current, verify, interval } from "../src/evidence";
-import { edit } from "../src/timing";
+import { current, verify, interval, cadence } from "../src/evidence";
+import { edit, forgetBaseline } from "../src/timing";
 import { saveMix, findMix } from "../src/library";
 import { Correction } from "../src/correction";
 import { Timeline, search } from "../src/dsp";
@@ -243,7 +243,9 @@ async function testCorrection() {
 void testCorrection();
 
 const miss = { stable: false, recentLock: true, ms: null };
-assert.equal(state(miss).health, "locked");
+// CP-08: an unconfirmed observation is never an active green lock.
+assert.equal(state(miss).health, "grace");
+assert.notEqual(state(miss).health, "locked");
 assert.equal(state(miss).states[1].confirmed, false);
 assert.equal(state(miss).states[1].residual, null);
 assert.equal(state({ ...miss, confirmedAt: 7000 }).health, "holding");
@@ -306,11 +308,29 @@ async function testVideoGrowth() {
     relay.follow(1700);
     await wait(() => extension > 1700);
     assert(!relay.playing);
+    assert.equal(relay.outputDelay, 1200);
+    frame(1200);
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    assert(!relay.playing);
+    assert.equal(relay.outputDelay, 1200);
     frame(1200);
     frame(extension);
     await wait(() => relay.playing);
     assert.equal(relay.stats.measured, extension);
     assert.equal(started, 2);
+    assert.equal(relay.outputDelay, extension);
+    const previous = extension;
+    for (let i = 1; i <= 15; i++) relay.follow(600, i * 1000);
+    assert.equal(relay.delay, previous);
+    relay.follow(600, 16000);
+    await wait(() => extension === previous - 40);
+    assert.equal(relay.outputDelay, previous);
+    frame(extension);
+    await wait(() => relay.outputDelay === extension);
+    assert.equal(started, 3);
+    relay.follow(undefined, 17000);
+    relay.follow(600, 18000);
+    assert.equal(relay.delay, extension);
     console.log("Video growth and stale frame rejection passed");
   } finally {
     relay.close("");
@@ -322,3 +342,65 @@ testVideoGrowth().catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });
+
+import { identifies } from "../src/identity";
+import {
+  maxSources,
+  mediaBudget,
+  pcmBytes,
+  videoBudget,
+  budget,
+} from "../src/video";
+const pattern = Array.from({ length: 64 }, (_, i) => i % 2);
+const pixels = new Uint8ClampedArray(
+  pattern.flatMap((bit) => [bit * 255, bit * 255, bit * 255, 255]),
+);
+assert(identifies(pixels, pattern));
+pixels.fill(255, 0, 4);
+assert(!identifies(pixels, pattern));
+assert.equal(maxSources, 4);
+assert(pcmBytes * maxSources + videoBudget <= mediaBudget);
+assert(!budget(3840, 2160, 60, 180000).allowed);
+for (const auto of [true, false]) {
+  const s = {
+    base: 4200,
+    signed: 4200,
+    auto,
+    trim: 120,
+    volume: 0.6,
+    history: [1],
+    autoTrim: 44,
+  };
+  forgetBaseline(s);
+  assert.equal(s.base, 0);
+  assert.equal(s.signed, 0);
+  assert.equal(s.trim, auto ? 0 : 120);
+  assert.equal(s.volume, 0.6);
+  assert.equal(s.autoTrim, undefined);
+  assert.deepEqual(s.history, []);
+}
+const slow = cadence(2200, 3, true);
+const lines = [new Timeline(), new Timeline(), new Timeline()];
+for (let i = 0; i < 12; i++) {
+  const at = 1 + 2.2 * i;
+  assert.equal(
+    lines[i % 3].update(at, 750, 20, slow.gap / 1000).stable,
+    i >= 3,
+  );
+}
+assert(!lines[0].update(50, 750, 20, slow.gap / 1000).stable);
+assert(!lines[1].update(24, 1200, 20, slow.gap / 1000).stable);
+assert.equal(cadence(2200, 1, false).gap, 5000);
+assert(!current(d, stamp, 3001));
+console.log("CP-02, CP-05, CP-06, CP-07 and CP-08 passed");
+const activePair = { activityAt: 9800, evidenceLimit: 9200, confirmedAt: 2500 };
+assert.equal(state(activePair, { activityAt: 9999 }).health, "locked");
+assert.equal(state(activePair, { activityAt: 7000 }).health, "holding");
+assert.equal(
+  state({ ...activePair, confirmedAt: 10 }, { activityAt: 9999 }).health,
+  "holding",
+);
+assert.equal(
+  state({ ...activePair, stable: false }, { activityAt: 9999 }).health,
+  "holding",
+);

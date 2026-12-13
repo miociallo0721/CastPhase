@@ -36,6 +36,16 @@
     data.target = limit(base + data.trim);
     return data;
   }
+  function forgetBaseline(s) {
+    Object.assign(s, {
+      base: 0,
+      signed: 0,
+      history: [],
+      autoTrim: void 0,
+      manualDelay: void 0,
+      trim: s.auto ? 0 : s.trim
+    });
+  }
   var init_timing = __esm({
     "src/timing.ts"() {
       "use strict";
@@ -52,6 +62,7 @@
         last = 0;
         pending;
         repeats = 0;
+        previousVote = 0;
         history = [];
         drift = null;
         clearEvidence() {
@@ -60,13 +71,15 @@
           this.history = [];
           this.drift = null;
         }
-        accept(t, v, visual) {
+        accept(t, v, visual, maxGap = 5e3) {
           const tolerance = visual ? 110 : 22;
           if (v == null || !Number.isFinite(v) || Math.abs(v) > 18e4) {
             this.pending = void 0;
             this.repeats = 0;
             return false;
           }
+          if (t - this.previousVote > maxGap) this.clearEvidence();
+          this.previousVote = t;
           const jump = this.value != null && Math.abs(this.value - v) > (visual ? 300 : 180);
           if (jump) {
             if (this.pending == null || Math.abs(this.pending - v) > tolerance)
@@ -77,7 +90,6 @@
           }
           this.pending = void 0;
           this.repeats = 0;
-          if (t - this.last > 5e3) this.clearEvidence();
           const h = this.history;
           h.push({ t, v });
           if (h.length > 24) h.shift();
@@ -113,7 +125,7 @@
       Math.max(15e5, Math.round(width * height * fps * 0.079))
     );
     const expected = bitrate * (delay + 1e3) / 8e3;
-    const ceiling = 384 * 1024 * 1024;
+    const ceiling = videoBudget;
     return {
       bitrate,
       limit: Math.min(ceiling, Math.ceil(expected * 1.6 + 4194304)),
@@ -121,10 +133,14 @@
       allowed: expected < ceiling * 0.9
     };
   }
-  var profiles;
+  var maxSources, pcmBytes, mediaBudget, videoBudget, profiles;
   var init_video = __esm({
     "src/video.ts"() {
       "use strict";
+      maxSources = 4;
+      pcmBytes = 181 * 48e3 * 2 * 4;
+      mediaBudget = 512 * 1024 * 1024;
+      videoBudget = mediaBudget - maxSources * pcmBytes;
       profiles = {
         source: [3840, 2160, 60],
         hd: [1920, 1080, 60],
@@ -134,6 +150,9 @@
   });
 
   // src/health.ts
+  function evidenceLimit(s, ref, now) {
+    return ref && now - (ref.activityAt ?? 0) < 1e3 && now - (s.activityAt ?? 0) < 1e3 ? Math.max(5500, Math.min(12e3, s.evidenceLimit ?? 5500)) : 5500;
+  }
   function sessionHealth(rows, c) {
     const missing = (s) => !c.running || s.interrupted || c.clock - (s.t ?? -1) > 50;
     const ref = rows.find((s) => s.id === c.ref);
@@ -142,7 +161,7 @@
     const states = rows.map((s) => {
       const reference = s === ref;
       const evidenceAge = s.confirmedAt ? Math.max(0, c.now - s.confirmedAt) : null;
-      const confirmed = !!s.stable && Number.isFinite(s.ms) && evidenceAge !== null && evidenceAge <= 5500 && !s.conflict && !offline && !missing(s);
+      const confirmed = !!s.stable && Number.isFinite(s.ms) && evidenceAge !== null && evidenceAge <= evidenceLimit(s, ref, c.now) && !s.conflict && !offline && !missing(s);
       const executed = !s.fading && Math.abs(s.target - s.applied) <= 1;
       const residual = confirmed ? s.ms + c.picture - s.applied + (s.auto ? s.trim : 0) : null;
       const limit = s.audio?.valid ? 80 : 150;
@@ -158,7 +177,7 @@
         if (c.videoOnly && [s.signal, ref?.signal].includes("black"))
           return "attention";
         if (!confirmed && s.recentLock && executed && evidenceAge !== null && evidenceAge <= 2800 && (s.ms == null || Math.abs(s.ms - s.signed) <= 20) && Math.abs(s.signed + c.picture - s.applied + s.trim) <= 80)
-          return "locked";
+          return "grace";
         if (!confirmed)
           return c.now - (s.confirmedAt || s.startedAt) > 6e4 ? "attention" : s.confirmedAt ? "holding" : "acquiring";
         if (!executed) return "correcting";
@@ -193,6 +212,7 @@
         "holding",
         "acquiring",
         "manual",
+        "grace",
         "locked",
         "pairing",
         "idle"
@@ -209,6 +229,15 @@
     return d.epoch === check.epoch && d.generation === check.generation && d.request > check.request && now - check.start >= span && now - check.start <= 12e3 && d.stable && !d.conflict && Number.isFinite(d.ms) && d.watermarks.length === 2 && d.watermarks.every(
       (t, i) => t >= check.floor + span / 20 && clock - t <= 150 && d.activity[i] > check.floor
     );
+  }
+  function cadence(cost, count, split) {
+    if (!split || count < 2) return { period: interval(cost), gap: 5e3 };
+    const period = Math.min(interval(cost), 2600 / count);
+    const gap = Math.min(
+      10500,
+      Math.max(5e3, Math.ceil((Math.max(cost, period) + 250) * count))
+    );
+    return { period, gap };
   }
   var interval;
   var init_evidence = __esm({
@@ -428,9 +457,11 @@
               this.stats.renderedAt = data.renderedAt;
               this.stats.measured = data.measured;
               this.stats.bytes = data.bytes;
-              if (data.playing && !this.playing) {
+              if (data.playing && data.renderedAt > 0 && (!this.playing || this.pending)) {
+                if (!this.playing) this.displayedSince = Date.now();
+                this.outputDelay = this.delay;
+                this.pending = false;
                 this.playing = true;
-                this.displayedSince = Date.now();
                 ready();
               }
             }
@@ -453,6 +484,12 @@
         closed = false;
         playing = false;
         displayedSince = 0;
+        // Keep the last acknowledged tap until the decoder actually presents
+        // a frame for the new delay. Initial buffering has no previous tap.
+        outputDelay = 0;
+        surplusSince = 0;
+        lastObservation = 0;
+        pending = false;
         shortfalls = 0;
         health = "";
         reportHealth(health) {
@@ -460,23 +497,40 @@
           this.health = health;
           this.channel.postMessage({ type: "health", health });
         }
-        // Only grow on consecutive confirmed measurements. Keep the old picture
-        // on screen while the decoder accumulates the missing time.
-        follow(ms) {
-          if (!this.playing || ms == null || ms <= this.delay + 80 || ms > 18e4) {
-            this.shortfalls = 0;
+        follow(ms, now = Date.now()) {
+          if (now - this.lastObservation > 5500)
+            this.surplusSince = this.shortfalls = 0;
+          this.lastObservation = now;
+          if (!this.playing || this.pending || ms == null || !Number.isFinite(ms) || Math.abs(ms) > 18e4) {
+            this.surplusSince = this.shortfalls = 0;
             return;
           }
-          if (++this.shortfalls < 2) return;
+          let delay;
+          const growing = ms > this.delay + 80;
+          if (growing) {
+            this.surplusSince = 0;
+            if (++this.shortfalls < 2) return;
+            delay = Math.min(18e4, Math.ceil(ms + 120));
+          } else {
+            this.shortfalls = 0;
+            const floor = Math.max(250, Math.ceil(ms + 160));
+            if (this.delay - floor < 500) {
+              this.surplusSince = 0;
+              return;
+            }
+            this.surplusSince ||= now;
+            if (now - this.surplusSince < 15e3) return;
+            delay = Math.max(floor, this.delay - 40);
+          }
           this.shortfalls = 0;
-          const delay = Math.min(18e4, Math.ceil(ms + 120));
           const { width, height, fps } = this.stats;
           const plan = budget(width, height, fps, delay);
           if (!plan.allowed) return this.end("memory");
           this.health = "";
           this.delay = delay;
           this.stats.limit = plan.limit;
-          this.playing = false;
+          this.pending = true;
+          if (growing) this.playing = false;
           this.channel.postMessage({ type: "extend", delay, ...plan });
         }
         stats = {
@@ -623,6 +677,8 @@
       var revision = 0;
       var rotation = 0;
       var splitUntil = 0;
+      var cycleCost = 0;
+      var voteGap = 5e3;
       var active = { generation: 0, request: 0, epoch: 0 };
       var clock = () => Math.floor((ctx?.currentTime ?? 0) * 50);
       function pictureDelay() {
@@ -663,7 +719,8 @@
         });
         sources.forEach((s, i) => {
           Object.assign(s, snapshot.states[i]);
-          if (s.condition !== "locked") s.recentLock = false;
+          if (s.condition !== "locked" && s.condition !== "grace")
+            s.recentLock = false;
         });
         const next = health = snapshot.health;
         relay?.reportHealth(next);
@@ -730,7 +787,7 @@
             0.015
           );
           pan.pan.setTargetAtTime(s.pan, ctx.currentTime, 0.015);
-          const picture = relay?.playing ? relay.delay : 0;
+          const picture = relay?.outputDelay ?? 0;
           s.target = s.id === ref ? picture : Math.min(
             18e4,
             Math.max(
@@ -746,11 +803,15 @@
           });
         }
       }
-      function reset(moved = false) {
+      function reset(moved = false, changedSource = false) {
         generation++;
         epoch++;
         worker?.postMessage({ reset: true });
         for (const c of channels.values()) {
+          if (changedSource) {
+            forgetBaseline(c.s);
+            c.settledSince = void 0;
+          }
           c.older = c.previous = void 0;
           if (moved) {
             c.continuity = new Continuity();
@@ -762,6 +823,8 @@
             ms: null,
             stable: false,
             recentLock: false,
+            activityAt: 0,
+            evidenceLimit: 5500,
             audio: null,
             video: null,
             conflict: false,
@@ -799,7 +862,11 @@
           if (instance !== worker || !busy || d.request !== active.request) return;
           if ("cost" in d) {
             cost = d.cost;
-            if (cost > 1800 && channels.size > 2) splitUntil = Date.now() + 3e4;
+            if (channels.size > 2) {
+              if (cost > 1800 || Date.now() < splitUntil && cost * (channels.size - 1) > 1800)
+                splitUntil = Date.now() + 3e4;
+              cycleCost = Math.max(cost, cycleCost * 0.92);
+            }
             busy = false;
             return;
           }
@@ -837,11 +904,12 @@
             return;
           }
           if ([...channels.values()].some((c2) => c2.s.check?.pending)) return;
-          s.recentLock = s.condition === "locked" && !d.conflict;
+          s.recentLock = ["locked", "grace"].includes(s.condition) && !d.conflict;
           const valid = continuity.accept(
             now,
             d.stable && !d.conflict ? d.ms : void 0,
-            !d.audio?.valid
+            !d.audio?.valid,
+            voteGap
           );
           d.stable = valid;
           d.drift = continuity.drift;
@@ -849,6 +917,7 @@
             log(d.stable ? "Match confirmed" : "Match lost");
           Object.assign(s, { stable: false, drift: null }, d);
           if (d.stable) {
+            s.evidenceLimit = channels.size > 2 && now < splitUntil ? Math.min(12e3, voteGap + Math.max(500, now - workerStarted)) : 5500;
             s.confirmedAt = now - Math.max(0, clock() - Math.min(...d.watermarks)) * 20;
             s.signed = continuity.value;
             s.base = Math.max(0, s.signed);
@@ -882,7 +951,7 @@
         if (id === ref) {
           ref = channels.keys().next().value ?? 0;
           route = "mix";
-          reset(true);
+          reset(true, true);
         }
         if (!channels.size) {
           worker.terminate();
@@ -890,7 +959,7 @@
           master.disconnect();
           void ctx.close();
           busy = false;
-          cost = 0;
+          cost = cycleCost = splitUntil = rotation = 0;
           tick = 0;
           generation++;
           epoch++;
@@ -903,6 +972,7 @@
       }
       async function add(d) {
         if (channels.has(d.id)) throw Error("Already connected");
+        if (channels.size >= maxSources) throw Error("Source limit");
         const [maxW, maxH, fps] = d.hd ? profiles[d.quality] ?? profiles.source : [640, 360, 10];
         let width = maxW, height = maxH;
         if (d.hd && d.viewport?.every((x) => Number.isFinite(x) && x > 0)) {
@@ -996,6 +1066,7 @@
                 routeAll();
               }
             }
+            if (mode !== "video" && data.rms > 1e-4) s.activityAt = Date.now();
             Object.assign(s, metrics);
             s.wave = Array.from(p);
             worker.postMessage({ id: d.id, p, side, t: data.t }, [
@@ -1064,7 +1135,7 @@
             s.stable = false;
             s.check = { pending: false, at: now };
           }
-          if (s.stable && (now - s.confirmedAt > 5500 || busy && now - workerStarted > 3e3 || ctx.state !== "running"))
+          if (s.stable && (now - s.confirmedAt > evidenceLimit(s, channels.get(ref)?.s, now) || busy && now - workerStarted > 3e3 || ctx.state !== "running"))
             s.stable = false;
         }
         notify();
@@ -1077,7 +1148,7 @@
           });
         for (const c of channels.values()) {
           const { s, line } = c;
-          const settled = health === "locked" || health === "manual" && (s.id === ref || s.condition === "manual" || s.condition === "locked");
+          const settled = health === "locked" || health === "grace" || health === "manual" && (s.id === ref || s.condition === "manual" || s.condition === "locked");
           if (!settled) c.settledSince = void 0;
           else c.settledSince ??= now;
           if (now - (c.lastResize ?? 0) < 200) continue;
@@ -1123,7 +1194,10 @@
             endViewer("black");
           if (mode !== "audio" && c.previous) {
             const delta = curr.map((x, i) => x - (c.older ?? c.previous)[i]), norm = Math.hypot(...delta);
-            if (norm > 35) s.lastMotion = ctx.currentTime;
+            if (norm > 35) {
+              s.lastMotion = ctx.currentTime;
+              s.activityAt = now;
+            }
             s.motion = ctx.currentTime - (s.lastMotion ?? -5) < 2;
             worker.postMessage({
               id: s.id,
@@ -1134,7 +1208,13 @@
           c.older = c.previous;
           c.previous = curr;
         }
-        if (!busy && channels.size > 1 && !correction.running && performance.now() - last > (now < splitUntil ? Math.min(interval(cost), 2600 / Math.max(1, channels.size - 1)) : interval(cost))) {
+        const schedule = cadence(
+          Math.max(cost, cycleCost),
+          channels.size - 1,
+          now < splitUntil
+        );
+        if (!busy && channels.size > 1 && !correction.running && performance.now() - last > schedule.period) {
+          voteGap = schedule.gap;
           busy = true;
           workerStarted = now;
           last = performance.now();
@@ -1144,7 +1224,15 @@
           );
           active = { generation, epoch, request: ++request };
           const only = now < splitUntil && aux.length > 1 ? aux[rotation++ % aux.length].s.id : void 0;
-          worker.postMessage({ ref, mode, ...active, tick: visualTick, hints, only });
+          worker.postMessage({
+            ref,
+            mode,
+            ...active,
+            tick: visualTick,
+            hints,
+            only,
+            voteGap
+          });
         }
       }, 100);
       var acknowledgements = /* @__PURE__ */ new Map();
@@ -1237,7 +1325,9 @@
           s.title = "Tab " + d.id;
           s.site = "";
           s.instance = crypto.randomUUID();
-          reset(true);
+          channels.get(s.id).line.port.postMessage({ flush: true });
+          s.available = 0;
+          reset(true, true);
         }
         if (d.cmd === "reset" && channels.size) {
           if (correction.running || correction.verifying || correction.suspended) {
@@ -1246,10 +1336,10 @@
           }
           reset(true);
         }
-        if (d.cmd === "ref" && s) {
+        if (d.cmd === "ref" && s && s.id !== ref) {
           releaseControls();
           ref = d.id;
-          reset(true);
+          reset(true, true);
         }
         if (d.cmd === "mode" && channels.size && ["audio", "video", "hybrid"].includes(d.value) && mode !== d.value) {
           mode = d.value;
@@ -1298,7 +1388,7 @@
             acknowledgements.set(d.client, d.seq);
             const data = {
               ...s,
-              base: relay?.playing ? s.signed + relay.delay : s.base
+              base: relay?.outputDelay ? s.signed + relay.outputDelay : s.base
             };
             edit(data, d.op);
             s.manualDelay = data.manualDelay;
@@ -1343,6 +1433,9 @@
           generation,
           epoch,
           request,
+          voteGap,
+          maxSources,
+          mediaBudgetMiB: mediaBudget / 1048576,
           ringMiB: Array.from(channels.values()).reduce(
             (n, c) => n + c.s.pages * 48e3 * 8,
             0
@@ -1354,6 +1447,7 @@
           videoError,
           viewer: relay ? {
             ...relay.stats,
+            outputDelay: relay.outputDelay,
             key: relay.key,
             selecting: relay.selecting,
             playing: relay.playing,

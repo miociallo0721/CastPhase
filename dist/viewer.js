@@ -17,6 +17,19 @@
     }
   };
 
+  // src/identity.ts
+  function identifies(data, bits) {
+    return bits.length === 64 && data.length === 256 && bits.every((bit, i) => {
+      const light = data[i * 4] + data[i * 4 + 1] + data[i * 4 + 2];
+      return bit ? light > 510 : light < 255;
+    });
+  }
+  var init_identity = __esm({
+    "src/identity.ts"() {
+      "use strict";
+    }
+  });
+
   // src/health.ts
   var labels;
   var init_health = __esm({
@@ -29,6 +42,10 @@
         acquiring: ["analysis", "Matching\u2026|\u5339\u914D\u4E2D\u2026|\u7167\u5408\u4E2D\u2026"],
         buffering: ["warning", "Buffering|\u7F13\u51B2\u4E2D|\u84C4\u7A4D\u4E2D"],
         locked: ["success", "Locked|\u5DF2\u9501\u5B9A|\u540C\u671F\u4E2D"],
+        grace: [
+          "neutral",
+          "Recent lock \xB7 rechecking|\u4E0A\u6B21\u5DF2\u540C\u6B65 \xB7 \u590D\u6838\u4E2D|\u76F4\u524D\u306E\u540C\u671F\u3092\u518D\u78BA\u8A8D\u4E2D"
+        ],
         holding: ["warning", "Holding delay|\u4FDD\u6301\u4E0A\u6B21\u5EF6\u8FDF|\u9045\u5EF6\u7DAD\u6301"],
         correcting: ["warning", "Correcting|\u6821\u6B63\u4E2D|\u8ABF\u6574\u4E2D"],
         verifying: ["analysis", "Verifying|\u590D\u6838\u4E2D|\u78BA\u8A8D\u4E2D"],
@@ -47,7 +64,7 @@
       Math.max(15e5, Math.round(width * height * fps * 0.079))
     );
     const expected = bitrate * (delay + 1e3) / 8e3;
-    const ceiling = 384 * 1024 * 1024;
+    const ceiling = videoBudget;
     return {
       bitrate,
       limit: Math.min(ceiling, Math.ceil(expected * 1.6 + 4194304)),
@@ -55,9 +72,14 @@
       allowed: expected < ceiling * 0.9
     };
   }
+  var maxSources, pcmBytes, mediaBudget, videoBudget;
   var init_video = __esm({
     "src/video.ts"() {
       "use strict";
+      maxSources = 4;
+      pcmBytes = 181 * 48e3 * 2 * 4;
+      mediaBudget = 512 * 1024 * 1024;
+      videoBudget = mediaBudget - maxSources * pcmBytes;
     }
   });
 
@@ -90,9 +112,11 @@
               this.stats.renderedAt = data.renderedAt;
               this.stats.measured = data.measured;
               this.stats.bytes = data.bytes;
-              if (data.playing && !this.playing) {
+              if (data.playing && data.renderedAt > 0 && (!this.playing || this.pending)) {
+                if (!this.playing) this.displayedSince = Date.now();
+                this.outputDelay = this.delay;
+                this.pending = false;
                 this.playing = true;
-                this.displayedSince = Date.now();
                 ready();
               }
             }
@@ -115,6 +139,12 @@
         closed = false;
         playing = false;
         displayedSince = 0;
+        // Keep the last acknowledged tap until the decoder actually presents
+        // a frame for the new delay. Initial buffering has no previous tap.
+        outputDelay = 0;
+        surplusSince = 0;
+        lastObservation = 0;
+        pending = false;
         shortfalls = 0;
         health = "";
         reportHealth(health) {
@@ -122,23 +152,40 @@
           this.health = health;
           this.channel.postMessage({ type: "health", health });
         }
-        // Only grow on consecutive confirmed measurements. Keep the old picture
-        // on screen while the decoder accumulates the missing time.
-        follow(ms) {
-          if (!this.playing || ms == null || ms <= this.delay + 80 || ms > 18e4) {
-            this.shortfalls = 0;
+        follow(ms, now = Date.now()) {
+          if (now - this.lastObservation > 5500)
+            this.surplusSince = this.shortfalls = 0;
+          this.lastObservation = now;
+          if (!this.playing || this.pending || ms == null || !Number.isFinite(ms) || Math.abs(ms) > 18e4) {
+            this.surplusSince = this.shortfalls = 0;
             return;
           }
-          if (++this.shortfalls < 2) return;
+          let delay;
+          const growing = ms > this.delay + 80;
+          if (growing) {
+            this.surplusSince = 0;
+            if (++this.shortfalls < 2) return;
+            delay = Math.min(18e4, Math.ceil(ms + 120));
+          } else {
+            this.shortfalls = 0;
+            const floor = Math.max(250, Math.ceil(ms + 160));
+            if (this.delay - floor < 500) {
+              this.surplusSince = 0;
+              return;
+            }
+            this.surplusSince ||= now;
+            if (now - this.surplusSince < 15e3) return;
+            delay = Math.max(floor, this.delay - 40);
+          }
           this.shortfalls = 0;
-          const delay = Math.min(18e4, Math.ceil(ms + 120));
           const { width, height, fps } = this.stats;
           const plan = budget(width, height, fps, delay);
           if (!plan.allowed) return this.end("memory");
           this.health = "";
           this.delay = delay;
           this.stats.limit = plan.limit;
-          this.playing = false;
+          this.pending = true;
+          if (growing) this.playing = false;
           this.channel.postMessage({ type: "extend", delay, ...plan });
         }
         stats = {
@@ -269,6 +316,7 @@
   // src/viewer.ts
   var require_viewer = __commonJS({
     "src/viewer.ts"() {
+      init_identity();
       init_health();
       init_relay();
       var canvas = document.querySelector("canvas");
@@ -326,7 +374,9 @@
         g.clearRect(0, 0, canvas.width, canvas.height);
         channel.postMessage({ type: "close", reason });
         channel.close();
-        label.textContent = reason === "cancelled" ? t(
+        label.textContent = reason === "source" ? t(
+          "Cannot verify the picture. Share the original picture tab.|\u65E0\u6CD5\u6838\u9A8C\uFF0C\u8BF7\u5171\u4EAB\u539F\u753B\u9762\u6807\u7B7E\u9875\u3002|\u5143\u306E\u6620\u50CF\u30BF\u30D6\u3092\u78BA\u8A8D\u3067\u304D\u307E\u305B\u3093\u3002"
+        ) : reason === "cancelled" ? t(
           "Sharing cancelled or denied|\u5DF2\u53D6\u6D88\u6216\u672A\u6388\u6743\u5171\u4EAB|\u5171\u6709\u3092\u30AD\u30E3\u30F3\u30BB\u30EB\u3057\u307E\u3057\u305F"
         ) : reason === "tab-only" ? t(
           "Only browser tabs are supported|\u53EA\u80FD\u5171\u4EAB\u6D4F\u89C8\u5668\u6807\u7B7E\u9875|\u30D6\u30E9\u30A6\u30B6\u30BF\u30D6\u306E\u307F\u5BFE\u5FDC"
@@ -349,7 +399,9 @@
         }
         try {
           if (data.type === "extend") {
+            const growing = data.delay > delay;
             delay = data.delay;
+            if (growing) lastVisible = Date.now() + delay;
             limit = data.limit;
             maxFrames = data.frames;
             playing = false;
@@ -442,6 +494,49 @@
         });
       }, 200);
       window.addEventListener("pagehide", () => stop(""));
+      async function checkTab(video, alternate = false) {
+        const proof = await chrome.runtime.sendMessage({ to: "identify", alternate });
+        if (!proof?.size) return false;
+        const [w, h, x, y] = proof.size;
+        const canvas2 = document.createElement("canvas");
+        canvas2.width = 16;
+        canvas2.height = 4;
+        const read = canvas2.getContext("2d", { willReadFrequently: true });
+        read.imageSmoothingEnabled = false;
+        const sample = () => {
+          read.drawImage(
+            video,
+            x * video.videoWidth / w,
+            y * video.videoHeight / h,
+            128 * video.videoWidth / w,
+            32 * video.videoHeight / h,
+            0,
+            0,
+            16,
+            4
+          );
+          return identifies(read.getImageData(0, 0, 16, 4).data, proof.bits);
+        };
+        let found = false;
+        try {
+          for (let i = 0; i < 30 && !ended; i++) {
+            if (sample()) {
+              found = true;
+              break;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 60));
+          }
+        } finally {
+          await chrome.runtime.sendMessage({ to: "identify", clear: true });
+        }
+        if (ended) return false;
+        if (!found) return alternate ? false : checkTab(video, true);
+        for (let i = 0; i < 20 && !ended; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 60));
+          if (!sample()) return true;
+        }
+        return false;
+      }
       if (selecting) {
         label.textContent = t(
           "Share the original picture tab only|\u8BF7\u9009\u62E9\u539F\u753B\u9762\u6240\u5728\u7684\u6807\u7B7E\u9875|\u5143\u6620\u50CF\u306E\u30BF\u30D6\u3092\u9078\u629E\u3057\u3066\u304F\u3060\u3055\u3044"
@@ -472,6 +567,11 @@
             video.muted = true;
             video.srcObject = stream;
             await video.play();
+            if (ended) return;
+            label.textContent = t(
+              "Verifying picture tab|\u6B63\u5728\u6838\u9A8C\u753B\u9762\u6807\u7B7E\u9875|\u6620\u50CF\u30BF\u30D6\u3092\u78BA\u8A8D\u4E2D"
+            );
+            if (!await checkTab(video)) return stop("source");
             if (ended) return;
             local = new Relay(key, video, Number(requested), stop, () => {
             });

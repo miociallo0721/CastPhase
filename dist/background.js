@@ -17,6 +17,36 @@
     }
   };
 
+  // src/identity.ts
+  function markPicture(bits, id, alternate) {
+    if (!bits.length) {
+      document.getElementById(id)?.remove();
+      return;
+    }
+    const tile = document.createElement("canvas");
+    tile.id = id;
+    tile.width = 128;
+    tile.height = 32;
+    tile.style.cssText = "all:initial!important;position:fixed!important;left:0!important;top:0!important;width:128px!important;height:32px!important;pointer-events:none!important;z-index:2147483647!important";
+    const x = alternate ? Math.max(0, innerWidth - 136) : 0;
+    const y = alternate ? Math.max(0, innerHeight - 48) : 0;
+    tile.style.setProperty("left", x + "px", "important");
+    tile.style.setProperty("top", y + "px", "important");
+    const g = tile.getContext("2d");
+    bits.forEach((bit, i) => {
+      g.fillStyle = bit ? "white" : "black";
+      g.fillRect(i % 16 * 8, Math.floor(i / 16) * 8, 8, 8);
+    });
+    (document.fullscreenElement ?? document.documentElement).append(tile);
+    setTimeout(() => tile.remove(), 2500);
+    return [innerWidth, innerHeight, x, y];
+  }
+  var init_identity = __esm({
+    "src/identity.ts"() {
+      "use strict";
+    }
+  });
+
   // src/native.ts
   function controlPlayer(action, key, seconds) {
     const world = globalThis;
@@ -234,6 +264,7 @@
   // src/background.ts
   var require_background = __commonJS({
     "src/background.ts"() {
+      init_identity();
       init_native();
       var url = chrome.runtime.getURL;
       var send = (d) => chrome.runtime.sendMessage({ ...d, to: "engine" });
@@ -327,10 +358,27 @@
         return send(d);
       }
       chrome.runtime.onMessage.addListener((d, s, reply) => {
+        if (d?.to === "identify" && s.id === chrome.runtime.id && s.url?.startsWith(url("viewer.html#"))) {
+          void (async () => {
+            const state = await send({ cmd: "get" });
+            const key = state.viewer?.key;
+            if (!key || !state.viewer.selecting || s.url !== url("viewer.html#" + key + ":" + state.viewer.delay))
+              return null;
+            const bits = d.clear ? [] : Array.from(crypto.getRandomValues(new Uint8Array(64)), (n) => n & 1);
+            const [result] = await chrome.scripting.executeScript({
+              target: { tabId: state.ref },
+              func: markPicture,
+              args: [bits, "castphase-" + key, !!d.alternate]
+            });
+            return { bits, size: result?.result };
+          })().then(reply, () => reply(null));
+          return true;
+        }
         if (d?.to === "badge" && s.id === chrome.runtime.id && s.url === url("engine.html")) {
           const entry = {
             locked: ["\u2713", "#277553"],
             attention: ["!", "#995100"],
+            grace: ["\u2026", "#595365"],
             holding: ["\u2161", "#795D31"],
             acquiring: ["\u2026", "#506BA6"],
             verifying: ["?", "#506BA6"],

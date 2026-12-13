@@ -30,3 +30,15 @@ export function edit(data: Timing, op: Edit) {
   data.target = limit(base + data.trim);
   return data;
 }
+
+// A trim relative to a former reference is not an absolute manual delay.
+export function forgetBaseline(s: { auto: boolean; trim: number }) {
+  Object.assign(s, {
+    base: 0,
+    signed: 0,
+    history: [],
+    autoTrim: undefined,
+    manualDelay: undefined,
+    trim: s.auto ? 0 : s.trim,
+  });
+}

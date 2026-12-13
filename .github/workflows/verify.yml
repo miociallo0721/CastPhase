@@ -15,7 +15,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run lint && npm run colors && npm test && npm run build
-      - run: node tests/package.mjs && SECONDS_TO_RUN=360 npm run soak
+      - run: node tests/package.mjs && git diff --exit-code HEAD -- dist release/CastPhase.zip
+      - run: cd release && sha256sum CastPhase.zip > SHA256SUMS
+      - run: SECONDS_TO_RUN=360 npm run soak
       - run: sudo apt-get update && sudo apt-get install -y xdotool imagemagick ffmpeg espeak-ng xvfb
       - run: npx playwright install --with-deps chromium
       - run: node tests/player.mjs
@@ -23,21 +25,23 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: CastPhase
-          path: release/CastPhase.zip
+          path: |
+            release/CastPhase.zip
+            release/SHA256SUMS
   playback:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
-        scenario: [reverse, on-demand, visual-reverse, check-hold, controls, adaptive, appearance]
+        scenario: [reverse, on-demand, visual-reverse, wrong-tab, check-hold, controls, adaptive, appearance]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
-      - run: npm ci && npm run build
+      - run: npm ci && npm run build && git diff --exit-code HEAD -- dist release/CastPhase.zip
       - run: sudo apt-get update && sudo apt-get install -y xdotool ffmpeg xvfb
       - run: npx playwright install --with-deps chromium
       - run: |
@@ -45,6 +49,7 @@ jobs:
             reverse) export REVERSE=1 ;;
             on-demand) export REVERSE=1 ON_DEMAND=1 ;;
             visual-reverse) export REVERSE=1 VISUAL=1 ;;
+            wrong-tab) export REVERSE=1 VISUAL=1 WRONG_TAB=1 ;;
             check-hold) export VISUAL=1 PLUS=1 INTERRUPT=1 ;;
             controls) export CLOCKED=1 ;;
             adaptive) export ADAPTIVE=1 ;;
@@ -58,9 +63,32 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: CastPhase
-      - run: gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" || gh release create "$GITHUB_REF_NAME" CastPhase.zip --repo "$GITHUB_REPOSITORY" --draft --generate-notes
+          path: verified
+      - name: Verify tag, CI archive and uploaded bytes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cmp release/CastPhase.zip verified/CastPhase.zip
+          cd verified
+          sha256sum --check SHA256SUMS
+          test "v$(unzip -p CastPhase.zip manifest.json | jq -r .version)" = "$tag"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --verify-tag --draft --generate-notes
+          fi
+          for file in CastPhase.zip SHA256SUMS; do
+            if ! gh release view "$tag" --json assets --jq '.assets[].name' | grep -Fx "$file"; then
+              gh release upload "$tag" "$file"
+            fi
+            gh release download "$tag" --pattern "$file" --dir downloaded
+            cmp "$file" "downloaded/$file"
+          done

@@ -1,3 +1,4 @@
+import { identifies } from "./identity";
 import { labels, type Health } from "./health";
 import { Relay } from "./relay";
 const canvas = document.querySelector("canvas")!,
@@ -61,19 +62,23 @@ function stop(reason: string) {
   channel.postMessage({ type: "close", reason });
   channel.close();
   label.textContent =
-    reason === "cancelled"
+    reason === "source"
       ? t(
-          "Sharing cancelled or denied|已取消或未授权共享|共有をキャンセルしました",
+          "Cannot verify the picture. Share the original picture tab.|无法核验，请共享原画面标签页。|元の映像タブを確認できません。",
         )
-      : reason === "tab-only"
+      : reason === "cancelled"
         ? t(
-            "Only browser tabs are supported|只能共享浏览器标签页|ブラウザタブのみ対応",
+            "Sharing cancelled or denied|已取消或未授权共享|共有をキャンセルしました",
           )
-        : reason
-          ? t("Video unavailable|画面不可用|映像を利用できません") +
-            " · " +
-            reason
-          : t("Stopped|已停止|停止");
+        : reason === "tab-only"
+          ? t(
+              "Only browser tabs are supported|只能共享浏览器标签页|ブラウザタブのみ対応",
+            )
+          : reason
+            ? t("Video unavailable|画面不可用|映像を利用できません") +
+              " · " +
+              reason
+            : t("Stopped|已停止|停止");
 }
 channel.onmessage = ({ data }) => {
   if (ended) return;
@@ -92,7 +97,9 @@ channel.onmessage = ({ data }) => {
   }
   try {
     if (data.type === "extend") {
+      const growing = data.delay > delay;
       delay = data.delay;
+      if (growing) lastVisible = Date.now() + delay;
       limit = data.limit;
       maxFrames = data.frames;
       playing = false;
@@ -213,6 +220,53 @@ const report = setInterval(() => {
   });
 }, 200);
 window.addEventListener("pagehide", () => stop(""));
+async function checkTab(
+  video: HTMLVideoElement,
+  alternate = false,
+): Promise<boolean> {
+  const proof = await chrome.runtime.sendMessage({ to: "identify", alternate });
+  if (!proof?.size) return false;
+  const [w, h, x, y] = proof.size;
+  const canvas = document.createElement("canvas");
+  canvas.width = 16;
+  canvas.height = 4;
+  const read = canvas.getContext("2d", { willReadFrequently: true })!;
+  read.imageSmoothingEnabled = false;
+  const sample = () => {
+    read.drawImage(
+      video,
+      (x * video.videoWidth) / w,
+      (y * video.videoHeight) / h,
+      (128 * video.videoWidth) / w,
+      (32 * video.videoHeight) / h,
+      0,
+      0,
+      16,
+      4,
+    );
+    return identifies(read.getImageData(0, 0, 16, 4).data, proof.bits);
+  };
+  let found = false;
+  try {
+    for (let i = 0; i < 30 && !ended; i++) {
+      if (sample()) {
+        found = true;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    }
+  } finally {
+    await chrome.runtime.sendMessage({ to: "identify", clear: true });
+  }
+  if (ended) return false;
+  // The pointer or a player overlay may obscure the first corner.
+  if (!found) return alternate ? false : checkTab(video, true);
+  for (let i = 0; i < 20 && !ended; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    if (!sample()) return true;
+  }
+  return false;
+}
 if (selecting) {
   label.textContent = t(
     "Share the original picture tab only|请选择原画面所在的标签页|元映像のタブを選択してください",
@@ -243,6 +297,11 @@ if (selecting) {
       video.muted = true;
       video.srcObject = stream;
       await video.play();
+      if (ended) return;
+      label.textContent = t(
+        "Verifying picture tab|正在核验画面标签页|映像タブを確認中",
+      );
+      if (!(await checkTab(video))) return stop("source");
       if (ended) return;
       local = new Relay(key, video, Number(requested), stop, () => {});
       selecting = false;

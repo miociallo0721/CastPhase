@@ -20,6 +20,15 @@ await build({
   outdir: "dist",
   target: "chrome116",
 });
-execSync(
-  "mkdir -p release && rm -f release/CastPhase.zip && cd dist && zip -qr ../release/CastPhase.zip .",
-);
+// Normalize metadata and store without compression so host zlib versions
+// cannot change the release digest. The shipped files are small.
+execSync(`
+  set -eu
+  export LC_ALL=C TZ=UTC
+  mkdir -p release
+  rm -f release/CastPhase.zip
+  cd dist
+  find . -type f -exec chmod 644 {} +
+  find . -type f -exec touch -t 200001010000 {} +
+  find . -type f | sort | zip -X -0 -q ../release/CastPhase.zip -@
+`);

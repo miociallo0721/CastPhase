@@ -259,12 +259,12 @@ export function estimate(a: Track, b: Track, hint?: number) {
 }
 export class Timeline {
   points: { t: number; v: number }[] = [];
-  update(t: number, v: number, tolerance = 15) {
+  update(t: number, v: number, tolerance = 15, maxGap = 5) {
     const p = this.points,
       last = p.at(-1);
     if (
       last &&
-      (t <= last.t || t - last.t > 5 || Math.abs(last.v - v) > tolerance)
+      (t <= last.t || t - last.t > maxGap || Math.abs(last.v - v) > tolerance)
     )
       p.length = 0;
     p.push({ t, v });

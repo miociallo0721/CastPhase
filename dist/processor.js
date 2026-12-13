@@ -142,6 +142,10 @@
               return;
             }
             if (!this.running) return;
+            if (data.flush) {
+              this.history = this.target = this.next = this.delay = this.fade = 0;
+              return;
+            }
             if (data.page) {
               if (this.used + this.spare.length < 181 && data.page.length === sampleRate * 2)
                 this.spare.push(data.page);

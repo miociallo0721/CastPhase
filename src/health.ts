@@ -15,6 +15,7 @@ export type Health =
   | "acquiring"
   | "buffering"
   | "locked"
+  | "grace"
   | "holding"
   | "correcting"
   | "verifying"
@@ -29,6 +30,8 @@ export type Reading = {
   auto: boolean;
   stable?: boolean;
   recentLock?: boolean;
+  evidenceLimit?: number;
+  activityAt?: number;
   startedAt: number;
   confirmedAt: number;
   ms?: number | null;
@@ -67,10 +70,24 @@ const priority: Health[] = [
   "holding",
   "acquiring",
   "manual",
+  "grace",
   "locked",
   "pairing",
   "idle",
 ];
+// A split rotation may take longer than the normal refresh period.
+// Only an uninterrupted, active pair can use the extended deadline.
+export function evidenceLimit(
+  s: Reading,
+  ref: Reading | undefined,
+  now: number,
+) {
+  return ref &&
+    now - (ref.activityAt ?? 0) < 1000 &&
+    now - (s.activityAt ?? 0) < 1000
+    ? Math.max(5500, Math.min(12000, s.evidenceLimit ?? 5500))
+    : 5500;
+}
 export function sessionHealth(rows: Reading[], c: Context) {
   const missing = (s: Reading) =>
     !c.running || s.interrupted || c.clock - (s.t ?? -1) > 50;
@@ -86,7 +103,7 @@ export function sessionHealth(rows: Reading[], c: Context) {
       !!s.stable &&
       Number.isFinite(s.ms) &&
       evidenceAge !== null &&
-      evidenceAge <= 5500 &&
+      evidenceAge <= evidenceLimit(s, ref, c.now) &&
       !s.conflict &&
       !offline &&
       !missing(s);
@@ -117,7 +134,7 @@ export function sessionHealth(rows: Reading[], c: Context) {
         (s.ms == null || Math.abs(s.ms - s.signed) <= 20) &&
         Math.abs(s.signed + c.picture - s.applied + s.trim) <= 80
       )
-        return "locked";
+        return "grace";
       if (!confirmed)
         return c.now - (s.confirmedAt || s.startedAt) > 60000
           ? "attention"
@@ -158,6 +175,10 @@ export const labels: Record<Health | "reference", [string, string]> = {
   acquiring: ["analysis", "Matching…|匹配中…|照合中…"],
   buffering: ["warning", "Buffering|缓冲中|蓄積中"],
   locked: ["success", "Locked|已锁定|同期中"],
+  grace: [
+    "neutral",
+    "Recent lock · rechecking|上次已同步 · 复核中|直前の同期を再確認中",
+  ],
   holding: ["warning", "Holding delay|保持上次延迟|遅延維持"],
   correcting: ["warning", "Correcting|校正中|調整中"],
   verifying: ["analysis", "Verifying|复核中|確認中"],

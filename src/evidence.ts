@@ -44,3 +44,15 @@ export function verify(
 }
 export const interval = (cost: number) =>
   Math.min(2600, Math.max(850, cost * 2));
+
+// Split jobs still expire after three seconds. Adjust only the spacing
+// between independent votes, bounded by one round of the active sources.
+export function cadence(cost: number, count: number, split: boolean) {
+  if (!split || count < 2) return { period: interval(cost), gap: 5000 };
+  const period = Math.min(interval(cost), 2600 / count);
+  const gap = Math.min(
+    10500,
+    Math.max(5000, Math.ceil((Math.max(cost, period) + 250) * count)),
+  );
+  return { period, gap };
+}

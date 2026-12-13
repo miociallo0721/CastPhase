@@ -1,3 +1,9 @@
+// Reserve worst-case PCM up front for admission, allocate the pages lazily.
+// The aggregate budget covers PCM and compressed payload, not browser RSS.
+export const maxSources = 4;
+export const pcmBytes = 181 * 48000 * 2 * 4;
+export const mediaBudget = 512 * 1024 * 1024;
+export const videoBudget = mediaBudget - maxSources * pcmBytes;
 export const profiles = {
   source: [3840, 2160, 60],
   hd: [1920, 1080, 60],
@@ -14,7 +20,7 @@ export function budget(
     Math.max(1500000, Math.round(width * height * fps * 0.079)),
   );
   const expected = (bitrate * (delay + 1000)) / 8000;
-  const ceiling = 384 * 1024 * 1024;
+  const ceiling = videoBudget;
   return {
     bitrate,
     limit: Math.min(ceiling, Math.ceil(expected * 1.6 + 4194304)),

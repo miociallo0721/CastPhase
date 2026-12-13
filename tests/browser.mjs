@@ -3,7 +3,8 @@ import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import assert from "node:assert/strict";
 const visual = !!process.env.VISUAL;
-const onDemand = !!process.env.ON_DEMAND;
+const wrongTab = !!process.env.WRONG_TAB;
+const onDemand = wrongTab || !!process.env.ON_DEMAND;
 const reverse = !!process.env.REVERSE;
 const clip = reverse
   ? execFileSync(
@@ -123,7 +124,12 @@ const c = await chromium.launchPersistentContext("", {
     "--disable-extensions-except=" + path,
     "--load-extension=" + path,
     "--no-sandbox",
-    ...(onDemand ? ["--auto-select-tab-capture-source-by-title=Local /a"] : []),
+    ...(onDemand
+      ? [
+          "--auto-select-tab-capture-source-by-title=Local /" +
+            (wrongTab ? "b" : "a"),
+        ]
+      : []),
     "--disable-dev-shm-usage",
     "--disable-gpu",
     "--disable-background-timer-throttling",
@@ -281,104 +287,118 @@ try {
       await wait((d) => d.viewer?.selecting && d.sessionHealth === "buffering");
       await win.getByText("Select picture tab").click();
     }
-    console.log("viewer", (await wait((d) => d.viewer?.playing)).viewer);
-    console.log("viewer label", await win.locator("output").innerText());
-    assert(
-      await win.evaluate(() =>
-        document
-          .querySelector("canvas")
-          .getContext("2d")
-          .getImageData(
-            0,
-            0,
-            document.querySelector("canvas").width,
-            document.querySelector("canvas").height,
-          )
-          .data.some((v, i) => i % 4 !== 3 && v > 65),
-      ),
-    );
-    const aligned = await wait(
-      (d) =>
-        d.viewer?.playing &&
-        d.sessionHealth === "locked" &&
-        Number.isFinite(d.sources[1].residual),
-    );
-    assert(aligned.viewer.measured > 800);
-    assert(Math.abs(aligned.sources[1].residual) <= (visual ? 150 : 80));
-    console.log(
-      "decoded delayed video",
-      aligned.viewer.measured,
-      aligned.sources[1].residual,
-    );
-    await win.close();
-    await wait((d) => !d.viewer);
-    await panel.bringToFront();
-    await voice.evaluate(
-      (t) => (document.querySelector("video").currentTime = t - 1.2),
-      await pic.evaluate(() => document.querySelector("video").currentTime),
-    );
-    await send("reset");
-    await wait((d) => d.sources[1].stable && d.sources[1].ms < -900);
-    const startCorrection = Date.now();
-    await panel.click("[data-action=auto]");
-    console.log("realigning");
-    await sleep(500);
-    console.log(
-      "player response",
-      (await send("get")).correction,
-      await panel.innerText("#error"),
-    );
-    await wait((d) => d.correction.phase === "done");
-    assert.equal(
-      await pic.evaluate(() => document.querySelector("video").playbackRate),
-      1,
-    );
-    console.log("retained", (await send("get")).correction);
-    const compensated = await wait(
-      (d) =>
-        d.sources[1].stable &&
-        Math.abs(d.sources[1].ms - d.sources[1].applied) < 160,
-    );
-    console.log(
-      "post-seek residual",
-      compensated.sources[1].ms - compensated.sources[1].applied,
-    );
-    const synced = await wait(
-      (d) => d.sources[1].stable && Math.abs(d.sources[1].ms) < 160,
-    );
-    console.log(
-      "after seek",
-      synced.sources[1].ms,
-      "elapsed",
-      Date.now() - startCorrection,
-      "ms",
-      synced.correction.result,
-    );
-    assert(
-      ["aligned", "partial"].includes(synced.correction.result) ||
-        synced.correction.result === "verifying",
-    );
+    if (wrongTab) {
+      const rejected = await wait(
+        (d) => d.videoError === "source" && !d.viewer,
+      );
+      assert.notEqual(rejected.sessionHealth, "locked");
+      assert.equal(rejected.sources[0].applied, 0);
+      assert.equal(await pic.locator('canvas[id^="castphase-"]').count(), 0);
+      await win.close();
+      await send("stop");
+      console.log("WRONG TAB REJECTED");
+    } else {
+      console.log("viewer", (await wait((d) => d.viewer?.playing)).viewer);
+      console.log("viewer label", await win.locator("output").innerText());
+      assert(
+        await win.evaluate(() =>
+          document
+            .querySelector("canvas")
+            .getContext("2d")
+            .getImageData(
+              0,
+              0,
+              document.querySelector("canvas").width,
+              document.querySelector("canvas").height,
+            )
+            .data.some((v, i) => i % 4 !== 3 && v > 65),
+        ),
+      );
+      const aligned = await wait(
+        (d) =>
+          d.viewer?.playing &&
+          d.sessionHealth === "locked" &&
+          Number.isFinite(d.sources[1].residual),
+      );
+      assert(aligned.viewer.measured > 800);
+      assert(Math.abs(aligned.sources[1].residual) <= (visual ? 150 : 80));
+      console.log(
+        "decoded delayed video",
+        aligned.viewer.measured,
+        aligned.sources[1].residual,
+      );
+      await win.close();
+      await wait((d) => !d.viewer);
+      await panel.bringToFront();
+      await voice.evaluate(
+        (t) => (document.querySelector("video").currentTime = t - 1.2),
+        await pic.evaluate(() => document.querySelector("video").currentTime),
+      );
+      await send("reset");
+      await wait((d) => d.sources[1].stable && d.sources[1].ms < -900);
+      const startCorrection = Date.now();
+      await panel.click("[data-action=auto]");
+      console.log("realigning");
+      await sleep(500);
+      console.log(
+        "player response",
+        (await send("get")).correction,
+        await panel.innerText("#error"),
+      );
+      await wait((d) => d.correction.phase === "done");
+      assert.equal(
+        await pic.evaluate(() => document.querySelector("video").playbackRate),
+        1,
+      );
+      console.log("retained", (await send("get")).correction);
+      const compensated = await wait(
+        (d) =>
+          d.sources[1].stable &&
+          Math.abs(d.sources[1].ms - d.sources[1].applied) < 160,
+      );
+      console.log(
+        "post-seek residual",
+        compensated.sources[1].ms - compensated.sources[1].applied,
+      );
+      const synced = await wait(
+        (d) => d.sources[1].stable && Math.abs(d.sources[1].ms) < 160,
+      );
+      console.log(
+        "after seek",
+        synced.sources[1].ms,
+        "elapsed",
+        Date.now() - startCorrection,
+        "ms",
+        synced.correction.result,
+      );
+      assert(
+        ["aligned", "partial"].includes(synced.correction.result) ||
+          synced.correction.result === "verifying",
+      );
 
-    const verified = await wait((d) =>
-      ["aligned", "partial"].includes(d.correction.result),
-    );
-    console.log(
-      "Reverified",
-      verified.correction.result,
-      verified.correction.residual,
-      Date.now() - startCorrection,
-    );
-    await pic.evaluate(
-      () => (document.querySelector("video").currentTime += 1.5),
-    );
-    await send("reset");
-    await wait((d) => d.sources[1].stable && d.sources[1].ms < -900);
-    await panel.click("[data-action=pause]");
-    await pic.waitForFunction(() => document.querySelector("video").paused);
-    await wait((d) => d.correction.phase === "done");
-    assert(!(await pic.evaluate(() => document.querySelector("video").paused)));
-    await send("stop");
-    console.log("REVERSE PASS");
+      const verified = await wait((d) =>
+        ["aligned", "partial"].includes(d.correction.result),
+      );
+      console.log(
+        "Reverified",
+        verified.correction.result,
+        verified.correction.residual,
+        Date.now() - startCorrection,
+      );
+      await pic.evaluate(
+        () => (document.querySelector("video").currentTime += 1.5),
+      );
+      await send("reset");
+      await wait((d) => d.sources[1].stable && d.sources[1].ms < -900);
+      await panel.click("[data-action=pause]");
+      await pic.waitForFunction(() => document.querySelector("video").paused);
+      await wait((d) => d.correction.phase === "done");
+      assert(
+        !(await pic.evaluate(() => document.querySelector("video").paused)),
+      );
+      await send("stop");
+      console.log("REVERSE PASS");
+    }
   } else if (process.env.ADAPTIVE) {
     // Exercise a known tap with real tab audio independently of DSP lock time.
     await connect("a");

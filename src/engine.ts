@@ -1,17 +1,24 @@
-import { edit, type Timing } from "./timing";
+import { edit, forgetBaseline, type Timing } from "./timing";
 import { Continuity } from "./continuity";
-import { profiles } from "./video";
+import { profiles, maxSources, mediaBudget } from "./video";
 let badge = "",
   tick = 0,
   workerStarted = 0;
-import { sessionHealth, type Health, type Reading } from "./health";
-import { current, verify, interval } from "./evidence";
+import {
+  evidenceLimit,
+  sessionHealth,
+  type Health,
+  type Reading,
+} from "./health";
+import { current, verify, cadence } from "./evidence";
 let health: Health = "idle",
   request = 0,
   epoch = 0,
   revision = 0,
   rotation = 0,
-  splitUntil = 0;
+  splitUntil = 0,
+  cycleCost = 0,
+  voteGap = 5000;
 let active = { generation: 0, request: 0, epoch: 0 };
 const clock = () => Math.floor((ctx?.currentTime ?? 0) * 50);
 function pictureDelay() {
@@ -73,7 +80,8 @@ function notify() {
   });
   sources.forEach((s, i) => {
     Object.assign(s, snapshot.states[i]);
-    if (s.condition !== "locked") s.recentLock = false;
+    if (s.condition !== "locked" && s.condition !== "grace")
+      s.recentLock = false;
   });
   const next = (health = snapshot.health);
   relay?.reportHealth(next);
@@ -163,7 +171,7 @@ function routeAll() {
       0.015,
     );
     pan.pan.setTargetAtTime(s.pan, ctx.currentTime, 0.015);
-    const picture = relay?.playing ? relay.delay : 0;
+    const picture = relay?.outputDelay ?? 0;
     s.target =
       s.id === ref
         ? picture
@@ -182,11 +190,15 @@ function routeAll() {
     });
   }
 }
-function reset(moved = false) {
+function reset(moved = false, changedSource = false) {
   generation++;
   epoch++;
   worker?.postMessage({ reset: true });
   for (const c of channels.values()) {
+    if (changedSource) {
+      forgetBaseline(c.s);
+      c.settledSince = undefined;
+    }
     c.older = c.previous = undefined;
     // Deliberate timeline moves invalidate the old position, even if the delay
     // line is still holding audio. Require fresh matching before a new lock.
@@ -200,6 +212,8 @@ function reset(moved = false) {
       ms: null,
       stable: false,
       recentLock: false,
+      activityAt: 0,
+      evidenceLimit: 5500,
       audio: null,
       video: null,
       conflict: false,
@@ -237,7 +251,14 @@ function runWorker() {
     if (instance !== worker || !busy || d.request !== active.request) return;
     if ("cost" in d) {
       cost = d.cost;
-      if (cost > 1800 && channels.size > 2) splitUntil = Date.now() + 30000;
+      if (channels.size > 2) {
+        if (
+          cost > 1800 ||
+          (Date.now() < splitUntil && cost * (channels.size - 1) > 1800)
+        )
+          splitUntil = Date.now() + 30000;
+        cycleCost = Math.max(cost, cycleCost * 0.92);
+      }
       busy = false;
       return;
     }
@@ -281,11 +302,12 @@ function runWorker() {
       return;
     }
     if ([...channels.values()].some((c) => c.s.check?.pending)) return;
-    s.recentLock = s.condition === "locked" && !d.conflict;
+    s.recentLock = ["locked", "grace"].includes(s.condition) && !d.conflict;
     const valid = continuity.accept(
       now,
       d.stable && !d.conflict ? d.ms : undefined,
       !d.audio?.valid,
+      voteGap,
     );
     d.stable = valid;
     d.drift = continuity.drift;
@@ -293,6 +315,11 @@ function runWorker() {
       log(d.stable ? "Match confirmed" : "Match lost");
     Object.assign(s, { stable: false, drift: null }, d);
     if (d.stable) {
+      // Bind freshness to this request, never extend an older confirmation in place.
+      s.evidenceLimit =
+        channels.size > 2 && now < splitUntil
+          ? Math.min(12000, voteGap + Math.max(500, now - workerStarted))
+          : 5500;
       s.confirmedAt =
         now - Math.max(0, clock() - Math.min(...d.watermarks)) * 20;
       s.signed = continuity.value!;
@@ -333,7 +360,7 @@ function remove(id: number) {
   if (id === ref) {
     ref = channels.keys().next().value ?? 0;
     route = "mix";
-    reset(true);
+    reset(true, true);
   }
   if (!channels.size) {
     worker.terminate();
@@ -341,7 +368,7 @@ function remove(id: number) {
     master.disconnect();
     void ctx.close();
     busy = false;
-    cost = 0;
+    cost = cycleCost = splitUntil = rotation = 0;
     tick = 0;
     generation++;
     epoch++;
@@ -354,6 +381,7 @@ function remove(id: number) {
 }
 async function add(d: any) {
   if (channels.has(d.id)) throw Error("Already connected");
+  if (channels.size >= maxSources) throw Error("Source limit");
   const [maxW, maxH, fps]: readonly number[] = d.hd
     ? (profiles[d.quality as keyof typeof profiles] ?? profiles.source)
     : [640, 360, 10];
@@ -464,6 +492,7 @@ async function add(d: any) {
           routeAll();
         }
       }
+      if (mode !== "video" && data.rms > 0.0001) s.activityAt = Date.now();
       Object.assign(s, metrics);
       s.wave = Array.from(p);
       worker.postMessage({ id: d.id, p, side, t: data.t }, [
@@ -533,7 +562,7 @@ setInterval(() => {
     }
     if (
       s.stable &&
-      (now - s.confirmedAt > 5500 ||
+      (now - s.confirmedAt > evidenceLimit(s, channels.get(ref)?.s, now) ||
         (busy && now - workerStarted > 3000) ||
         ctx.state !== "running")
     )
@@ -553,6 +582,7 @@ setInterval(() => {
     const { s, line } = c;
     const settled =
       health === "locked" ||
+      health === "grace" ||
       (health === "manual" &&
         (s.id === ref || s.condition === "manual" || s.condition === "locked"));
     if (!settled) c.settledSince = undefined;
@@ -617,7 +647,10 @@ setInterval(() => {
     if (mode !== "audio" && c.previous) {
       const delta = curr.map((x, i) => x - (c.older ?? c.previous!)[i]),
         norm = Math.hypot(...delta);
-      if (norm > 35) s.lastMotion = ctx.currentTime;
+      if (norm > 35) {
+        s.lastMotion = ctx.currentTime;
+        s.activityAt = now;
+      }
       s.motion = ctx.currentTime - (s.lastMotion ?? -5) < 2;
       worker.postMessage({
         id: s.id,
@@ -628,15 +661,18 @@ setInterval(() => {
     c.older = c.previous;
     c.previous = curr;
   }
+  const schedule = cadence(
+    Math.max(cost, cycleCost),
+    channels.size - 1,
+    now < splitUntil,
+  );
   if (
     !busy &&
     channels.size > 1 &&
     !correction.running &&
-    performance.now() - last >
-      (now < splitUntil
-        ? Math.min(interval(cost), 2600 / Math.max(1, channels.size - 1))
-        : interval(cost))
+    performance.now() - last > schedule.period
   ) {
+    voteGap = schedule.gap;
     busy = true;
     workerStarted = now;
     last = performance.now();
@@ -650,7 +686,15 @@ setInterval(() => {
       now < splitUntil && aux.length > 1
         ? aux[rotation++ % aux.length].s.id
         : undefined;
-    worker.postMessage({ ref, mode, ...active, tick: visualTick, hints, only });
+    worker.postMessage({
+      ref,
+      mode,
+      ...active,
+      tick: visualTick,
+      hints,
+      only,
+      voteGap,
+    });
   }
 }, 100);
 const acknowledgements = new Map<string, number>();
@@ -777,7 +821,9 @@ async function command(d: any) {
     s.title = "Tab " + d.id;
     s.site = "";
     s.instance = crypto.randomUUID();
-    reset(true);
+    channels.get(s.id)!.line.port.postMessage({ flush: true });
+    s.available = 0;
+    reset(true, true);
   }
   if (d.cmd === "reset" && channels.size) {
     if (correction.running || correction.verifying || correction.suspended) {
@@ -786,10 +832,10 @@ async function command(d: any) {
     }
     reset(true);
   }
-  if (d.cmd === "ref" && s) {
+  if (d.cmd === "ref" && s && s.id !== ref) {
     releaseControls();
     ref = d.id;
-    reset(true);
+    reset(true, true);
   }
   if (
     d.cmd === "mode" &&
@@ -859,7 +905,7 @@ async function command(d: any) {
       acknowledgements.set(d.client, d.seq);
       const data = {
         ...s,
-        base: relay?.playing ? s.signed + relay.delay : s.base,
+        base: relay?.outputDelay ? s.signed + relay.outputDelay : s.base,
       } as Timing;
       edit(data, d.op);
       s.manualDelay = data.manualDelay;
@@ -904,6 +950,9 @@ async function command(d: any) {
     generation,
     epoch,
     request,
+    voteGap,
+    maxSources,
+    mediaBudgetMiB: mediaBudget / 1048576,
     ringMiB:
       Array.from(channels.values()).reduce(
         (n, c) => n + c.s.pages * 48000 * 8,
@@ -917,6 +966,7 @@ async function command(d: any) {
     viewer: relay
       ? {
           ...relay.stats,
+          outputDelay: relay.outputDelay,
           key: relay.key,
           selecting: relay.selecting,
           playing: relay.playing,

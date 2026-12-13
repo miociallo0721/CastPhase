@@ -1,3 +1,4 @@
+import { markPicture } from "./identity";
 import { controlPlayer } from "./native";
 const url = chrome.runtime.getURL;
 const send = (d: object) => chrome.runtime.sendMessage({ ...d, to: "engine" });
@@ -111,6 +112,32 @@ async function run(d: any) {
 }
 chrome.runtime.onMessage.addListener((d, s, reply) => {
   if (
+    d?.to === "identify" &&
+    s.id === chrome.runtime.id &&
+    s.url?.startsWith(url("viewer.html#"))
+  ) {
+    void (async () => {
+      const state = await send({ cmd: "get" });
+      const key = state.viewer?.key;
+      if (
+        !key ||
+        !state.viewer.selecting ||
+        s.url !== url("viewer.html#" + key + ":" + state.viewer.delay)
+      )
+        return null;
+      const bits = d.clear
+        ? []
+        : Array.from(crypto.getRandomValues(new Uint8Array(64)), (n) => n & 1);
+      const [result] = await chrome.scripting.executeScript({
+        target: { tabId: state.ref },
+        func: markPicture,
+        args: [bits, "castphase-" + key, !!d.alternate],
+      });
+      return { bits, size: result?.result };
+    })().then(reply, () => reply(null));
+    return true;
+  }
+  if (
     d?.to === "badge" &&
     s.id === chrome.runtime.id &&
     s.url === url("engine.html")
@@ -118,6 +145,7 @@ chrome.runtime.onMessage.addListener((d, s, reply) => {
     const entry: Record<string, string[]> = {
       locked: ["✓", "#277553"],
       attention: ["!", "#995100"],
+      grace: ["…", "#595365"],
       holding: ["Ⅱ", "#795D31"],
       acquiring: ["…", "#506BA6"],
       verifying: ["?", "#506BA6"],

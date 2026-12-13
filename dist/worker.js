@@ -284,9 +284,9 @@
       };
       Timeline = class {
         points = [];
-        update(t, v, tolerance = 15) {
+        update(t, v, tolerance = 15, maxGap = 5) {
           const p = this.points, last = p.at(-1);
-          if (last && (t <= last.t || t - last.t > 5 || Math.abs(last.v - v) > tolerance))
+          if (last && (t <= last.t || t - last.t > maxGap || Math.abs(last.v - v) > tolerance))
             p.length = 0;
           p.push({ t, v });
           if (p.length > 30) p.shift();
@@ -393,7 +393,8 @@
               const timing = ms === void 0 ? void 0 : b.line.update(
                 audio?.valid ? Math.min(...a2) / 50 : Math.min(...v2) / 10,
                 ms,
-                audio?.valid ? 20 : 110
+                audio?.valid ? 20 : 110,
+                (d.voteGap ?? 5e3) / 1e3
               );
               if (!timing) b.line.points = [];
               const useAudio = audio?.valid || !visual && d.mode !== "video";

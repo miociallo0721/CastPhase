@@ -443,23 +443,27 @@ export function recovery(t: Translate, call: Send) {
         : "",
       c.rewind != null ? "DVR " + c.rewind.toFixed(1) + " s" : "",
       c.encrypted ? "EME" : "",
-      d.videoError === "cancelled"
+      d.videoError === "source"
         ? t(
-            "Sharing cancelled or denied|已取消或未授权共享|共有がキャンセルまたは拒否されました",
+            "Picture not verified. Share the original picture tab or reconnect with picture capture.|无法核验画面。请共享原画面标签页，或重连时开启画面捕获。|元の映像タブを共有するか、映像取得を有効にして再接続してください。",
           )
-        : d.videoError === "tab-only"
+        : d.videoError === "cancelled"
           ? t(
-              "Select a browser tab|只能共享浏览器标签页|タブを選択してください",
+              "Sharing cancelled or denied|已取消或未授权共享|共有がキャンセルまたは拒否されました",
             )
-          : ["memory", "overload", "stalled"].includes(d.videoError)
+          : d.videoError === "tab-only"
             ? t(
-                "Playback limit reached. Reconnect at a lower resolution.|播放受限，请重新连接并选择较低分辨率。|低い解像度で再接続してください。",
+                "Select a browser tab|只能共享浏览器标签页|タブを選択してください",
               )
-            : d.videoError || ref.signal === "black"
+            : ["memory", "overload", "stalled"].includes(d.videoError)
               ? t(
-                  "Video unavailable or protected|画面不可用或受保护|映像取得不可",
-                ) + (d.videoError ? " · " + d.videoError : "")
-              : "",
+                  "Playback limit reached. Reconnect at a lower resolution.|播放受限，请重新连接并选择较低分辨率。|低い解像度で再接続してください。",
+                )
+              : d.videoError || ref.signal === "black"
+                ? t(
+                    "Video unavailable or protected|画面不可用或受保护|映像取得不可",
+                  ) + (d.videoError ? " · " + d.videoError : "")
+                : "",
     ]
       .filter(Boolean)
       .join(" · ");

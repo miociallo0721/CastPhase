@@ -88,6 +88,11 @@ class Line extends AudioWorkletProcessor {
         return;
       }
       if (!this.running) return;
+      if (data.flush) {
+        // Samples before navigation must never be read by a new document.
+        this.history = this.target = this.next = this.delay = this.fade = 0;
+        return;
+      }
       if (data.page) {
         if (
           this.used + this.spare.length < 181 &&

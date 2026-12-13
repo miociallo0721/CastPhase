@@ -4,6 +4,7 @@ export class Continuity {
   last = 0;
   private pending?: number;
   private repeats = 0;
+  private previousVote = 0;
   private history: { t: number; v: number }[] = [];
   drift: number | null = null;
   clearEvidence() {
@@ -12,13 +13,15 @@ export class Continuity {
     this.history = [];
     this.drift = null;
   }
-  accept(t: number, v: number | undefined, visual: boolean) {
+  accept(t: number, v: number | undefined, visual: boolean, maxGap = 5000) {
     const tolerance = visual ? 110 : 22;
     if (v == null || !Number.isFinite(v) || Math.abs(v) > 180000) {
       this.pending = undefined;
       this.repeats = 0;
       return false;
     }
+    if (t - this.previousVote > maxGap) this.clearEvidence();
+    this.previousVote = t;
     const jump =
       this.value != null && Math.abs(this.value - v) > (visual ? 300 : 180);
     if (jump) {
@@ -31,7 +34,7 @@ export class Continuity {
     }
     this.pending = undefined;
     this.repeats = 0;
-    if (t - this.last > 5000) this.clearEvidence();
+
     const h = this.history;
     h.push({ t, v });
     if (h.length > 24) h.shift();

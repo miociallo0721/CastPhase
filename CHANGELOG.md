@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Preserve acknowledged audio timing during video refill and gradually drain sustained surplus. Verify the shared picture before encoding.
+- Reset source-specific timing on navigation and reference changes. Show recent locks separately from current confirmation.
+- Bound combined playback allocations and schedule high-load analysis by rotation.
+- Reproduce release ZIPs and verify attachment bytes against the tested commit.
+
 - Scale stereo playback history with the active delay and display actual available history.
 - Separate source controls, sync details and preferences in the popup. Keep fine adjustment collapsed and add new commentary directly from its tab.
 

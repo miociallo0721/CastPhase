@@ -163,6 +163,7 @@ self.onmessage = ({ data: d }) => {
                 audio?.valid ? Math.min(...a) / 50 : Math.min(...v) / 10,
                 ms,
                 audio?.valid ? 20 : 110,
+                (d.voteGap ?? 5000) / 1000,
               );
         if (!timing) b.line.points = [];
         // Invalid audio measurements still belong to the audio clock. Using

@@ -330,7 +330,9 @@ function render(d: any) {
     if (!reference) {
       if (!wide)
         timelines.get(card)?.(
-          d.viewer?.playing ? { ...s, base: s.signed + d.viewer.delay } : s,
+          d.viewer?.outputDelay
+            ? { ...s, base: s.signed + d.viewer.outputDelay }
+            : s,
         );
       else {
         const trim = q("[data-key=trim]") as HTMLInputElement;
@@ -453,6 +455,8 @@ function render(d: any) {
       correction: d.correction,
       masterVolume: d.masterVolume,
       ringMiB: d.ringMiB,
+      maxSources: d.maxSources,
+      mediaBudgetMiB: d.mediaBudgetMiB,
       sessionHealth: d.sessionHealth,
       highLoad: d.highLoad,
       generation: d.generation,
@@ -467,7 +471,7 @@ function render(d: any) {
       events: d.events,
       channels: d.sources.map((s: any) =>
         Object.fromEntries(
-          "condition confirmed executed ms committed trim residual confidence evidenceAge check resolution sampleRate channelCount t gaps pages available applied target audio video drift motion"
+          "condition confirmed executed ms committed trim residual confidence evidenceAge evidenceLimit check resolution sampleRate channelCount t gaps pages available applied target audio video drift motion"
             .split(" ")
             .map((k) => [k, s[k]]),
         ),
@@ -551,11 +555,15 @@ async function dispatch(cmd: string, extra: any) {
       return;
     }
     el("error").textContent =
-      reason === "Open CastPhase on a media tab"
+      reason === "Source limit"
         ? t(
-            "Open CastPhase on the tab playing your media.|请在正在播放媒体的标签页打开 CastPhase。|再生中のタブで CastPhase を開いてください。",
+            "Four sources connected. Release one to continue.|最多连接四路，请先断开一路。|最大4入力です。1つ解除してください。",
           )
-        : reason;
+        : reason === "Open CastPhase on a media tab"
+          ? t(
+              "Open CastPhase on the tab playing your media.|请在正在播放媒体的标签页打开 CastPhase。|再生中のタブで CastPhase を開いてください。",
+            )
+          : reason;
   }
 }
 main.onclick = (e) => {
