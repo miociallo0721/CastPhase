@@ -328,9 +328,7 @@ function render(d: any) {
     if (!wide && !reference)
       q("aside").textContent =
         !d.viewer && s.confirmed && s.ms < -80
-          ? t(
-              "No DVR? Pause the picture for the same duration.|不支持回看时，请暂停画面相应时长。|巻き戻せない場合は同じ時間だけ映像を一時停止。",
-            )
+          ? t("Picture ahead|画面超前|映像が先行")
           : s.conflict
             ? t(
                 "Audio and video disagree|声音和画面不一致|音声と映像が一致しません",
@@ -458,6 +456,10 @@ async function dispatch(cmd: string, extra: any) {
       data.session === current?.session
     )
       return;
+    if (el("error").dataset.poll) {
+      el("error").textContent = "";
+      delete el("error").dataset.poll;
+    }
     revision = data.revision ?? 0;
     if (cmd === "stop" || cmd === "remove") sources = [];
     render(data);
@@ -475,6 +477,10 @@ async function dispatch(cmd: string, extra: any) {
     }
   } catch (e) {
     el("error").removeAttribute("data-note");
+    if (cmd === "get") {
+      if (el("error").textContent) return;
+      el("error").dataset.poll = "1";
+    } else delete el("error").dataset.poll;
     const reason = String(e).replace(/^(Error: )+/, "");
     if (
       ["Preset mapping changed", "Stale adjustment", "Stale source"].includes(
@@ -495,8 +501,8 @@ async function dispatch(cmd: string, extra: any) {
   }
 }
 main.onclick = (e) => {
-  const x = e.target as HTMLElement;
-  if (x.tagName !== "BUTTON" || !x.dataset.key) return;
+  const x = (e.target as Element).closest("button");
+  if (!x?.dataset.key) return;
   const k = x.dataset.key!,
     id = Number(x.closest("article")?.dataset.id);
   el("error").textContent = "";

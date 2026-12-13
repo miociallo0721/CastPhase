@@ -58,14 +58,25 @@ function notify() {
       ctx?.state === "running" &&
       (!busy || now - workerStarted <= 3000),
     correcting: correction.running,
-    verifying: correction.verifying,
+    verifying:
+      correction.verifying ||
+      (!!relay?.playing &&
+        now - relay.displayedSince < 5500 &&
+        sources.some(
+          (s) =>
+            s.id !== ref && s.auto && s.confirmedAt < relay!.displayedSince,
+        )),
     attention: !!videoError || correction.suspended,
     loading: !!relay && !relay.playing,
     videoOnly: mode === "video",
     clock: clock(),
   });
-  sources.forEach((s, i) => Object.assign(s, snapshot.states[i]));
+  sources.forEach((s, i) => {
+    Object.assign(s, snapshot.states[i]);
+    if (s.condition !== "locked") s.recentLock = false;
+  });
   const next = (health = snapshot.health);
+  relay?.reportHealth(next);
   if (next !== badge) {
     badge = next;
     void chrome.runtime.sendMessage({ to: "badge", state: next }).catch(() => {
@@ -186,6 +197,7 @@ function reset(moved = false) {
       startedAt: Date.now(),
       ms: null,
       stable: false,
+      recentLock: false,
       audio: null,
       video: null,
       conflict: false,
@@ -238,6 +250,7 @@ function runWorker() {
     if (ctx.state !== "running") return;
     if (d.watermarks?.some((t: number) => clock() - t > 150)) {
       s.stable = false;
+      s.recentLock = false;
       s.ms = null;
       s.audio = s.video = null;
       continuity.clearEvidence();
@@ -266,6 +279,7 @@ function runWorker() {
       return;
     }
     if ([...channels.values()].some((c) => c.s.check?.pending)) return;
+    s.recentLock = s.condition === "locked" && !d.conflict;
     const valid = continuity.accept(
       now,
       d.stable && !d.conflict ? d.ms : undefined,
@@ -291,6 +305,8 @@ function runWorker() {
       )
         correction.consider(ref, d.id, s.signed);
     }
+    if (relay && channels.size === 2 && s.auto)
+      relay.follow(d.stable ? -s.signed : undefined);
     notify();
     s.history.push([d.ms ?? null, d.audio?.score ?? d.video?.score ?? null]);
     s.history.splice(0, Math.max(0, s.history.length - 120));
@@ -561,7 +577,8 @@ setInterval(() => {
         : dark
           ? "pending"
           : "visible";
-    if (s.id === ref && relay && s.signal === "black") endViewer("black");
+    if (s.id === ref && relay && s.hd && s.signal === "black")
+      endViewer("black");
     if (mode !== "audio" && c.previous) {
       const delta = curr.map((x, i) => x - (c.older ?? c.previous!)[i]),
         norm = Math.hypot(...delta);
@@ -698,16 +715,20 @@ async function command(d: any) {
     if (d.cmd === "viewer") {
       const c = channels.get(ref)!;
       if (
-        !c.video ||
-        !c.s.hd ||
-        c.s.signal !== "visible" ||
-        typeof VideoEncoder === "undefined"
+        typeof VideoEncoder === "undefined" ||
+        (c.s.hd && c.s.signal === "black")
       )
         throw Error("Video unavailable");
       correction.cancel();
       policy = "manual";
       videoError = "";
-      relay = new Relay(session, c.video, lag, endViewer, routeAll);
+      relay = new Relay(
+        "",
+        c.s.hd ? c.video : undefined,
+        lag,
+        endViewer,
+        routeAll,
+      );
     } else await correction.start(ref, d.id, Math.max(1, lag || 1), d.cmd);
   }
   if (d.cmd === "stop") for (const id of channels.keys()) remove(id);
@@ -855,7 +876,13 @@ async function command(d: any) {
     policy: correction.suspended ? "manual" : policy,
     videoError,
     viewer: relay
-      ? { ...relay.stats, playing: relay.playing, delay: relay.delay }
+      ? {
+          ...relay.stats,
+          key: relay.key,
+          selecting: relay.selecting,
+          playing: relay.playing,
+          delay: relay.delay,
+        }
       : null,
     session,
     mode,

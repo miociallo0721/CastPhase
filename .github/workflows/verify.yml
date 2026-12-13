@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [reverse, visual-reverse, check-hold, controls, appearance]
+        scenario: [reverse, on-demand, visual-reverse, check-hold, controls, appearance]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -43,6 +43,7 @@ jobs:
       - run: |
           case "${{ matrix.scenario }}" in
             reverse) export REVERSE=1 ;;
+            on-demand) export REVERSE=1 ON_DEMAND=1 ;;
             visual-reverse) export REVERSE=1 VISUAL=1 ;;
             check-hold) export VISUAL=1 PLUS=1 INTERRUPT=1 ;;
             controls) export CLOCKED=1 ;;

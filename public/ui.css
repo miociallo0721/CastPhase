@@ -848,7 +848,8 @@ body:not(.wide) #guide h2 {
   margin-top: 14px;
 }
 #recovery strong {
-  color: var(--warning);
+  background: transparent;
+  font-variant-numeric: tabular-nums;
 }
 #recovery aside {
   margin: 5px 0;

@@ -100,7 +100,13 @@ export function compact(t: Translate, call: Send) {
     const [tone, label] = healthLabels[d.sessionHealth as Health];
     el("health").dataset.tone = tone;
     const msg =
-      tone === "success" ? "✓  " + t("In sync|已同步|同期済み") : t(label);
+      d.sessionHealth === "attention" &&
+      !d.viewer &&
+      aux.some((s: any) => s.confirmed && s.auto && s.ms < -80)
+        ? t("Choose how to delay video|请选择画面延迟方式|映像の調整方法を選択")
+        : tone === "success"
+          ? "✓  " + t("In sync|已同步|同期済み")
+          : t(label);
     if (el("health").textContent !== msg) el("health").textContent = msg;
     routes.forEach((b) =>
       b.setAttribute("aria-pressed", String(b.dataset.route === d.route)),
@@ -139,11 +145,11 @@ export function recovery(t: Translate, call: Send) {
   );
   const box = el("recovery");
   const labels: Record<string, string> = {
-    auto: "Align once|对齐一次|一度調整",
+    auto: "Adjust player|调整原播放器|プレーヤーを調整",
     probe: "Check player|检测播放器|確認",
     pause: "Pause & resume|暂停后续播|一時停止・再開",
     slow: "Slow down|减速|減速",
-    viewer: "Delayed window|延迟窗口|遅延表示",
+    viewer: "Buffer video|缓存画面|映像をバッファ",
     endViewer: "Stop window|停止延迟窗口|表示終了",
     control: "Auto this session|本次自动调整|今回は自動",
     cancel: "Stop adjustment|停止调整|調整を停止",
@@ -193,7 +199,7 @@ export function recovery(t: Translate, call: Send) {
       show.add("probe");
       if (late.ms >= -1000) show.add("slow");
       if (!enabled && aux.length === 1) show.add("control");
-      if (ref.hd && ref.signal === "visible") show.add("viewer");
+      if (!ref.hd || ref.signal === "visible") show.add("viewer");
     }
     for (const button of buttons) {
       const k = button.dataset.action!;
@@ -210,14 +216,20 @@ export function recovery(t: Translate, call: Send) {
           value: k === "control",
         });
     }
+    const tone = healthLabels[d.sessionHealth as Health]?.[0] ?? "neutral";
+    box.querySelector("strong")!.dataset.tone = tone;
     const remaining = Math.ceil((c.until - Date.now()) / 1000);
     box.querySelector("strong")!.textContent = v
-      ? (v.playing
-          ? t("Delayed window|延迟窗口|遅延表示")
-          : t("Buffering|缓冲中|蓄積中")) +
-        " · " +
-        ((v.playing ? v.delay : v.delay - v.queued) / 1000).toFixed(2) +
-        " s"
+      ? v.selecting
+        ? t(
+            "Select the picture tab in the new window|请在新窗口选择画面标签页|新しいウィンドウで映像タブを選択",
+          )
+        : (v.playing
+            ? t("Delayed window|延迟窗口|遅延表示")
+            : t("Video ready in|画面缓存剩余|映像準備まで")) +
+          " · " +
+          ((v.playing ? v.measured : v.delay - v.queued) / 1000).toFixed(2) +
+          " s"
       : busy
         ? (c.recovery
             ? t("Recovering seek delay|补偿回退耗时|シーク遅延を補正中")
@@ -233,11 +245,19 @@ export function recovery(t: Translate, call: Send) {
             ? t("Auto picture control on|画面自动调整已开启|映像の自動調整オン")
             : t("Picture control|画面控制|映像の調整");
     box.querySelector("aside")!.textContent = [
-      late && !busy && !v
+      v?.playing && d.sessionHealth === "holding"
         ? t(
-            "Auto · rewind, pause or 0.95–1.05×|自动调整 · 回退、暂停或 0.95–1.05 倍速|自動 · 巻き戻し、一時停止または 0.95〜1.05 倍速",
+            "Playback continues. Waiting for shared sound or motion.|画面继续播放，等待共同背景声或画面变化。|再生中。共通の音声や動きを待っています。",
           )
-        : "",
+        : v?.playing && d.sessionHealth === "locked"
+          ? t(
+              "In sync in the delayed window|延迟窗口已同步|遅延ウィンドウで同期済み",
+            )
+          : late && !busy && !v
+            ? t(
+                "Adjust the original player or watch buffered video in a separate window.|优先调整原播放器。无法回退时，可在独立窗口缓存并观看画面。|元のプレーヤーを調整するか、別ウィンドウで遅延映像を視聴できます。",
+              )
+            : "",
       c.result === "partial"
         ? t(
             "Extra rewind compensated with audio|已用音频延迟补偿额外回退|音声遅延で補正済み",
@@ -256,22 +276,23 @@ export function recovery(t: Translate, call: Send) {
         : "",
       c.rewind != null ? "DVR " + c.rewind.toFixed(1) + " s" : "",
       c.encrypted ? "EME" : "",
-      ["memory", "overload", "stalled"].includes(d.videoError)
+      d.videoError === "cancelled"
         ? t(
-            "Playback limit reached. Reconnect at a lower resolution.|播放受限，请重新连接并选择较低分辨率。|低い解像度で再接続してください。",
+            "Sharing cancelled or denied|已取消或未授权共享|共有がキャンセルまたは拒否されました",
           )
-        : d.videoError || ref.signal === "black"
+        : d.videoError === "tab-only"
           ? t(
-              "Video unavailable or protected|画面不可用或受保护|映像取得不可",
-            ) + (d.videoError ? " · " + d.videoError : "")
-          : late &&
-              !busy &&
-              !ref.hd &&
-              !["idle", "ready", "done"].includes(c.phase)
+              "Select a browser tab|只能共享浏览器标签页|タブを選択してください",
+            )
+          : ["memory", "overload", "stalled"].includes(d.videoError)
             ? t(
-                "For a delayed window, reconnect with video delay enabled.|如需延迟窗口，请重新连接时在画面选项中开启。|遅延表示は再接続時に有効化してください。",
+                "Playback limit reached. Reconnect at a lower resolution.|播放受限，请重新连接并选择较低分辨率。|低い解像度で再接続してください。",
               )
-            : "",
+            : d.videoError || ref.signal === "black"
+              ? t(
+                  "Video unavailable or protected|画面不可用或受保护|映像取得不可",
+                ) + (d.videoError ? " · " + d.videoError : "")
+              : "",
     ]
       .filter(Boolean)
       .join(" · ");

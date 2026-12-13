@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Open a buffered picture window after audio pairing, with explicit tab sharing.
+- Verify alignment after the first frame, grow the buffer on repeated shortfalls and reduce status flicker during brief gaps.
+
 ## [1.0.0](https://github.com/miociallo0721/CastPhase/releases/tag/v1.0.0) · 2026-12-13
 
 First public release of CastPhase for desktop Chromium.

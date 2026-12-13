@@ -157,6 +157,8 @@
         if (!s.auto) return "manual";
         if (c.videoOnly && [s.signal, ref?.signal].includes("black"))
           return "attention";
+        if (!confirmed && s.recentLock && executed && evidenceAge !== null && evidenceAge <= 2800 && (s.ms == null || Math.abs(s.ms - s.signed) <= 20) && Math.abs(s.signed + c.picture - s.applied + s.trim) <= 80)
+          return "locked";
         if (!confirmed)
           return c.now - (s.confirmedAt || s.startedAt) > 6e4 ? "attention" : s.confirmedAt ? "holding" : "acquiring";
         if (!executed) return "correcting";
@@ -408,29 +410,41 @@
           this.video = video;
           this.delay = delay;
           this.end = end;
-          this.channel = new BroadcastChannel("castphase-" + session);
+          this.selecting = !video;
+          this.channel = new BroadcastChannel("castphase-" + (session || this.key));
           this.channel.onmessage = ({ data }) => {
             this.last = Date.now();
-            if (data.type === "open" && !this.encoder) void this.start();
+            if (data.type === "open" && !this.encoder && this.video)
+              void this.start();
+            if (!this.video && data.type === "config") {
+              this.selecting = false;
+              const { width, height, fps, bitrate, limit } = data;
+              Object.assign(this.stats, { width, height, fps, bitrate, limit });
+            }
             if (data.type === "close") this.end(data.reason || "");
             if (data.type === "progress") {
+              if (data.delay !== this.delay) return;
               this.stats.queued = data.queued;
               this.stats.renderedAt = data.renderedAt;
               this.stats.measured = data.measured;
               this.stats.bytes = data.bytes;
               if (data.playing && !this.playing) {
                 this.playing = true;
+                this.displayedSince = Date.now();
                 ready();
               }
             }
           };
           this.timer = window.setInterval(() => {
+            if (!this.video) this.channel.postMessage({ type: "heartbeat" });
             if (Date.now() - this.last > 8e3) this.end("timeout");
           }, 1e3);
         }
         video;
         delay;
         end;
+        key = crypto.randomUUID();
+        selecting = false;
         channel;
         encoder;
         timer = 0;
@@ -438,6 +452,33 @@
         frames = 0;
         closed = false;
         playing = false;
+        displayedSince = 0;
+        shortfalls = 0;
+        health = "";
+        reportHealth(health) {
+          if (!this.playing || this.health === health || this.closed) return;
+          this.health = health;
+          this.channel.postMessage({ type: "health", health });
+        }
+        // Only grow on consecutive confirmed measurements. Keep the old picture
+        // on screen while the decoder accumulates the missing time.
+        follow(ms) {
+          if (!this.playing || ms == null || ms <= this.delay + 80 || ms > 18e4) {
+            this.shortfalls = 0;
+            return;
+          }
+          if (++this.shortfalls < 2) return;
+          this.shortfalls = 0;
+          const delay = Math.min(18e4, Math.ceil(ms + 120));
+          const { width, height, fps } = this.stats;
+          const plan = budget(width, height, fps, delay);
+          if (!plan.allowed) return this.end("memory");
+          this.health = "";
+          this.delay = delay;
+          this.stats.limit = plan.limit;
+          this.playing = false;
+          this.channel.postMessage({ type: "extend", delay, ...plan });
+        }
         stats = {
           queued: 0,
           renderedAt: 0,
@@ -452,13 +493,14 @@
           acceleration: ""
         };
         async start() {
-          const width = this.stats.width = this.video.videoWidth & ~1, height = this.stats.height = this.video.videoHeight & ~1;
+          const video = this.video;
+          const width = this.stats.width = video.videoWidth & ~1, height = this.stats.height = video.videoHeight & ~1;
           const fps = this.stats.fps = Math.min(
             60,
             Math.max(
               1,
               Math.round(
-                this.video.srcObject.getVideoTracks()[0].getSettings().frameRate || 30
+                video.srcObject.getVideoTracks()[0].getSettings().frameRate || 30
               )
             )
           );
@@ -519,10 +561,10 @@
                   this.end("stalled");
                   return;
                 }
-                const count = this.video.getVideoPlaybackQuality().totalVideoFrames;
+                const count = video.getVideoPlaybackQuality().totalVideoFrames;
                 if (count > 0 && count === previous) return;
                 previous = count;
-                if (encoder.encodeQueueSize > 3 || this.video.readyState < 2) {
+                if (encoder.encodeQueueSize > 3 || video.readyState < 2) {
                   this.stats.skipped++;
                   if (++overload > fps * 2) this.end("overload");
                   return;
@@ -530,7 +572,7 @@
                 try {
                   produced = Date.now();
                   overload = Math.max(0, overload - 1);
-                  const frame = new VideoFrame(this.video, {
+                  const frame = new VideoFrame(video, {
                     timestamp: Date.now() * 1e3
                   });
                   try {
@@ -611,14 +653,20 @@
           picture: pictureDelay(),
           running: !stalledPicture() && ctx?.state === "running" && (!busy || now - workerStarted <= 3e3),
           correcting: correction.running,
-          verifying: correction.verifying,
+          verifying: correction.verifying || !!relay?.playing && now - relay.displayedSince < 5500 && sources.some(
+            (s) => s.id !== ref && s.auto && s.confirmedAt < relay.displayedSince
+          ),
           attention: !!videoError || correction.suspended,
           loading: !!relay && !relay.playing,
           videoOnly: mode === "video",
           clock: clock()
         });
-        sources.forEach((s, i) => Object.assign(s, snapshot.states[i]));
+        sources.forEach((s, i) => {
+          Object.assign(s, snapshot.states[i]);
+          if (s.condition !== "locked") s.recentLock = false;
+        });
         const next = health = snapshot.health;
+        relay?.reportHealth(next);
         if (next !== badge) {
           badge = next;
           void chrome.runtime.sendMessage({ to: "badge", state: next }).catch(() => {
@@ -713,6 +761,7 @@
             startedAt: Date.now(),
             ms: null,
             stable: false,
+            recentLock: false,
             audio: null,
             video: null,
             conflict: false,
@@ -765,6 +814,7 @@
           if (ctx.state !== "running") return;
           if (d.watermarks?.some((t) => clock() - t > 150)) {
             s.stable = false;
+            s.recentLock = false;
             s.ms = null;
             s.audio = s.video = null;
             continuity.clearEvidence();
@@ -787,6 +837,7 @@
             return;
           }
           if ([...channels.values()].some((c2) => c2.s.check?.pending)) return;
+          s.recentLock = s.condition === "locked" && !d.conflict;
           const valid = continuity.accept(
             now,
             d.stable && !d.conflict ? d.ms : void 0,
@@ -805,6 +856,8 @@
             if (!relay && channels.size === 2 && s.auto && !d.conflict && Math.abs(d.ms - s.signed) <= 80)
               correction.consider(ref, d.id, s.signed);
           }
+          if (relay && channels.size === 2 && s.auto)
+            relay.follow(d.stable ? -s.signed : void 0);
           notify();
           s.history.push([d.ms ?? null, d.audio?.score ?? d.video?.score ?? null]);
           s.history.splice(0, Math.max(0, s.history.length - 120));
@@ -1044,7 +1097,8 @@
           const dark = !pixels.some((n, i) => i % 4 !== 3 && n >= 14);
           if (!dark) s.visibleAt = ctx.currentTime;
           s.signal = dark && ctx.currentTime - (s.visibleAt ?? 0) > 2 ? "black" : dark ? "pending" : "visible";
-          if (s.id === ref && relay && s.signal === "black") endViewer("black");
+          if (s.id === ref && relay && s.hd && s.signal === "black")
+            endViewer("black");
           if (mode !== "audio" && c.previous) {
             const delta = curr.map((x, i) => x - (c.older ?? c.previous)[i]), norm = Math.hypot(...delta);
             if (norm > 35) s.lastMotion = ctx.currentTime;
@@ -1139,12 +1193,18 @@
             throw Error("No confirmed lag");
           if (d.cmd === "viewer") {
             const c = channels.get(ref);
-            if (!c.video || !c.s.hd || c.s.signal !== "visible" || typeof VideoEncoder === "undefined")
+            if (typeof VideoEncoder === "undefined" || c.s.hd && c.s.signal === "black")
               throw Error("Video unavailable");
             correction.cancel();
             policy = "manual";
             videoError = "";
-            relay = new Relay(session, c.video, lag, endViewer, routeAll);
+            relay = new Relay(
+              "",
+              c.s.hd ? c.video : void 0,
+              lag,
+              endViewer,
+              routeAll
+            );
           } else await correction.start(ref, d.id, Math.max(1, lag || 1), d.cmd);
         }
         if (d.cmd === "stop") for (const id of channels.keys()) remove(id);
@@ -1267,7 +1327,13 @@
           correction: correction.status,
           policy: correction.suspended ? "manual" : policy,
           videoError,
-          viewer: relay ? { ...relay.stats, playing: relay.playing, delay: relay.delay } : null,
+          viewer: relay ? {
+            ...relay.stats,
+            key: relay.key,
+            selecting: relay.selecting,
+            playing: relay.playing,
+            delay: relay.delay
+          } : null,
           session,
           mode,
           route,

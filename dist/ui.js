@@ -349,7 +349,7 @@
       el("swap").onclick = () => void call("ref", { id: aux[0].id });
       const [tone, label] = labels[d.sessionHealth];
       el("health").dataset.tone = tone;
-      const msg = tone === "success" ? "\u2713  " + t("In sync|\u5DF2\u540C\u6B65|\u540C\u671F\u6E08\u307F") : t(label);
+      const msg = d.sessionHealth === "attention" && !d.viewer && aux.some((s) => s.confirmed && s.auto && s.ms < -80) ? t("Choose how to delay video|\u8BF7\u9009\u62E9\u753B\u9762\u5EF6\u8FDF\u65B9\u5F0F|\u6620\u50CF\u306E\u8ABF\u6574\u65B9\u6CD5\u3092\u9078\u629E") : tone === "success" ? "\u2713  " + t("In sync|\u5DF2\u540C\u6B65|\u540C\u671F\u6E08\u307F") : t(label);
       if (el("health").textContent !== msg) el("health").textContent = msg;
       routes.forEach(
         (b) => b.setAttribute("aria-pressed", String(b.dataset.route === d.route))
@@ -366,11 +366,11 @@
     );
     const box = el("recovery");
     const labels2 = {
-      auto: "Align once|\u5BF9\u9F50\u4E00\u6B21|\u4E00\u5EA6\u8ABF\u6574",
+      auto: "Adjust player|\u8C03\u6574\u539F\u64AD\u653E\u5668|\u30D7\u30EC\u30FC\u30E4\u30FC\u3092\u8ABF\u6574",
       probe: "Check player|\u68C0\u6D4B\u64AD\u653E\u5668|\u78BA\u8A8D",
       pause: "Pause & resume|\u6682\u505C\u540E\u7EED\u64AD|\u4E00\u6642\u505C\u6B62\u30FB\u518D\u958B",
       slow: "Slow down|\u51CF\u901F|\u6E1B\u901F",
-      viewer: "Delayed window|\u5EF6\u8FDF\u7A97\u53E3|\u9045\u5EF6\u8868\u793A",
+      viewer: "Buffer video|\u7F13\u5B58\u753B\u9762|\u6620\u50CF\u3092\u30D0\u30C3\u30D5\u30A1",
       endViewer: "Stop window|\u505C\u6B62\u5EF6\u8FDF\u7A97\u53E3|\u8868\u793A\u7D42\u4E86",
       control: "Auto this session|\u672C\u6B21\u81EA\u52A8\u8C03\u6574|\u4ECA\u56DE\u306F\u81EA\u52D5",
       cancel: "Stop adjustment|\u505C\u6B62\u8C03\u6574|\u8ABF\u6574\u3092\u505C\u6B62"
@@ -406,7 +406,7 @@
         show.add("probe");
         if (late.ms >= -1e3) show.add("slow");
         if (!enabled && aux.length === 1) show.add("control");
-        if (ref.hd && ref.signal === "visible") show.add("viewer");
+        if (!ref.hd || ref.signal === "visible") show.add("viewer");
       }
       for (const button of buttons) {
         const k = button.dataset.action;
@@ -420,11 +420,19 @@
           value: k === "control"
         });
       }
+      const tone = labels[d.sessionHealth]?.[0] ?? "neutral";
+      box.querySelector("strong").dataset.tone = tone;
       const remaining = Math.ceil((c.until - Date.now()) / 1e3);
-      box.querySelector("strong").textContent = v ? (v.playing ? t("Delayed window|\u5EF6\u8FDF\u7A97\u53E3|\u9045\u5EF6\u8868\u793A") : t("Buffering|\u7F13\u51B2\u4E2D|\u84C4\u7A4D\u4E2D")) + " \xB7 " + ((v.playing ? v.delay : v.delay - v.queued) / 1e3).toFixed(2) + " s" : busy ? (c.recovery ? t("Recovering seek delay|\u8865\u507F\u56DE\u9000\u8017\u65F6|\u30B7\u30FC\u30AF\u9045\u5EF6\u3092\u88DC\u6B63\u4E2D") : t(phases[c.phase])) + (remaining > 0 ? " \xB7 " + remaining + " s" : "") : late ? t("Picture ahead|\u753B\u9762\u8D85\u524D|\u6620\u50CF\u304C\u5148\u884C") + " " + (-late.ms / 1e3).toFixed(2) + " s" + (aux.length > 1 ? " \xB7 " + late.title : "") : enabled ? t("Auto picture control on|\u753B\u9762\u81EA\u52A8\u8C03\u6574\u5DF2\u5F00\u542F|\u6620\u50CF\u306E\u81EA\u52D5\u8ABF\u6574\u30AA\u30F3") : t("Picture control|\u753B\u9762\u63A7\u5236|\u6620\u50CF\u306E\u8ABF\u6574");
+      box.querySelector("strong").textContent = v ? v.selecting ? t(
+        "Select the picture tab in the new window|\u8BF7\u5728\u65B0\u7A97\u53E3\u9009\u62E9\u753B\u9762\u6807\u7B7E\u9875|\u65B0\u3057\u3044\u30A6\u30A3\u30F3\u30C9\u30A6\u3067\u6620\u50CF\u30BF\u30D6\u3092\u9078\u629E"
+      ) : (v.playing ? t("Delayed window|\u5EF6\u8FDF\u7A97\u53E3|\u9045\u5EF6\u8868\u793A") : t("Video ready in|\u753B\u9762\u7F13\u5B58\u5269\u4F59|\u6620\u50CF\u6E96\u5099\u307E\u3067")) + " \xB7 " + ((v.playing ? v.measured : v.delay - v.queued) / 1e3).toFixed(2) + " s" : busy ? (c.recovery ? t("Recovering seek delay|\u8865\u507F\u56DE\u9000\u8017\u65F6|\u30B7\u30FC\u30AF\u9045\u5EF6\u3092\u88DC\u6B63\u4E2D") : t(phases[c.phase])) + (remaining > 0 ? " \xB7 " + remaining + " s" : "") : late ? t("Picture ahead|\u753B\u9762\u8D85\u524D|\u6620\u50CF\u304C\u5148\u884C") + " " + (-late.ms / 1e3).toFixed(2) + " s" + (aux.length > 1 ? " \xB7 " + late.title : "") : enabled ? t("Auto picture control on|\u753B\u9762\u81EA\u52A8\u8C03\u6574\u5DF2\u5F00\u542F|\u6620\u50CF\u306E\u81EA\u52D5\u8ABF\u6574\u30AA\u30F3") : t("Picture control|\u753B\u9762\u63A7\u5236|\u6620\u50CF\u306E\u8ABF\u6574");
       box.querySelector("aside").textContent = [
-        late && !busy && !v ? t(
-          "Auto \xB7 rewind, pause or 0.95\u20131.05\xD7|\u81EA\u52A8\u8C03\u6574 \xB7 \u56DE\u9000\u3001\u6682\u505C\u6216 0.95\u20131.05 \u500D\u901F|\u81EA\u52D5 \xB7 \u5DFB\u304D\u623B\u3057\u3001\u4E00\u6642\u505C\u6B62\u307E\u305F\u306F 0.95\u301C1.05 \u500D\u901F"
+        v?.playing && d.sessionHealth === "holding" ? t(
+          "Playback continues. Waiting for shared sound or motion.|\u753B\u9762\u7EE7\u7EED\u64AD\u653E\uFF0C\u7B49\u5F85\u5171\u540C\u80CC\u666F\u58F0\u6216\u753B\u9762\u53D8\u5316\u3002|\u518D\u751F\u4E2D\u3002\u5171\u901A\u306E\u97F3\u58F0\u3084\u52D5\u304D\u3092\u5F85\u3063\u3066\u3044\u307E\u3059\u3002"
+        ) : v?.playing && d.sessionHealth === "locked" ? t(
+          "In sync in the delayed window|\u5EF6\u8FDF\u7A97\u53E3\u5DF2\u540C\u6B65|\u9045\u5EF6\u30A6\u30A3\u30F3\u30C9\u30A6\u3067\u540C\u671F\u6E08\u307F"
+        ) : late && !busy && !v ? t(
+          "Adjust the original player or watch buffered video in a separate window.|\u4F18\u5148\u8C03\u6574\u539F\u64AD\u653E\u5668\u3002\u65E0\u6CD5\u56DE\u9000\u65F6\uFF0C\u53EF\u5728\u72EC\u7ACB\u7A97\u53E3\u7F13\u5B58\u5E76\u89C2\u770B\u753B\u9762\u3002|\u5143\u306E\u30D7\u30EC\u30FC\u30E4\u30FC\u3092\u8ABF\u6574\u3059\u308B\u304B\u3001\u5225\u30A6\u30A3\u30F3\u30C9\u30A6\u3067\u9045\u5EF6\u6620\u50CF\u3092\u8996\u8074\u3067\u304D\u307E\u3059\u3002"
         ) : "",
         c.result === "partial" ? t(
           "Extra rewind compensated with audio|\u5DF2\u7528\u97F3\u9891\u5EF6\u8FDF\u8865\u507F\u989D\u5916\u56DE\u9000|\u97F3\u58F0\u9045\u5EF6\u3067\u88DC\u6B63\u6E08\u307F"
@@ -432,13 +440,15 @@
         c.measurement === "over" && c.result === "verifying" ? t("Extra rewind|\u989D\u5916\u56DE\u9000|\u8D85\u904E") + " " + c.errorMs + " ms" : "",
         c.rewind != null ? "DVR " + c.rewind.toFixed(1) + " s" : "",
         c.encrypted ? "EME" : "",
-        ["memory", "overload", "stalled"].includes(d.videoError) ? t(
+        d.videoError === "cancelled" ? t(
+          "Sharing cancelled or denied|\u5DF2\u53D6\u6D88\u6216\u672A\u6388\u6743\u5171\u4EAB|\u5171\u6709\u304C\u30AD\u30E3\u30F3\u30BB\u30EB\u307E\u305F\u306F\u62D2\u5426\u3055\u308C\u307E\u3057\u305F"
+        ) : d.videoError === "tab-only" ? t(
+          "Select a browser tab|\u53EA\u80FD\u5171\u4EAB\u6D4F\u89C8\u5668\u6807\u7B7E\u9875|\u30BF\u30D6\u3092\u9078\u629E\u3057\u3066\u304F\u3060\u3055\u3044"
+        ) : ["memory", "overload", "stalled"].includes(d.videoError) ? t(
           "Playback limit reached. Reconnect at a lower resolution.|\u64AD\u653E\u53D7\u9650\uFF0C\u8BF7\u91CD\u65B0\u8FDE\u63A5\u5E76\u9009\u62E9\u8F83\u4F4E\u5206\u8FA8\u7387\u3002|\u4F4E\u3044\u89E3\u50CF\u5EA6\u3067\u518D\u63A5\u7D9A\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
         ) : d.videoError || ref.signal === "black" ? t(
           "Video unavailable or protected|\u753B\u9762\u4E0D\u53EF\u7528\u6216\u53D7\u4FDD\u62A4|\u6620\u50CF\u53D6\u5F97\u4E0D\u53EF"
-        ) + (d.videoError ? " \xB7 " + d.videoError : "") : late && !busy && !ref.hd && !["idle", "ready", "done"].includes(c.phase) ? t(
-          "For a delayed window, reconnect with video delay enabled.|\u5982\u9700\u5EF6\u8FDF\u7A97\u53E3\uFF0C\u8BF7\u91CD\u65B0\u8FDE\u63A5\u65F6\u5728\u753B\u9762\u9009\u9879\u4E2D\u5F00\u542F\u3002|\u9045\u5EF6\u8868\u793A\u306F\u518D\u63A5\u7D9A\u6642\u306B\u6709\u52B9\u5316\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
-        ) : ""
+        ) + (d.videoError ? " \xB7 " + d.videoError : "") : ""
       ].filter(Boolean).join(" \xB7 ");
     };
   }
@@ -892,9 +902,7 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
             ) : "");
           }
           if (!wide && !reference)
-            q("aside").textContent = !d.viewer && s.confirmed && s.ms < -80 ? t(
-              "No DVR? Pause the picture for the same duration.|\u4E0D\u652F\u6301\u56DE\u770B\u65F6\uFF0C\u8BF7\u6682\u505C\u753B\u9762\u76F8\u5E94\u65F6\u957F\u3002|\u5DFB\u304D\u623B\u305B\u306A\u3044\u5834\u5408\u306F\u540C\u3058\u6642\u9593\u3060\u3051\u6620\u50CF\u3092\u4E00\u6642\u505C\u6B62\u3002"
-            ) : s.conflict ? t(
+            q("aside").textContent = !d.viewer && s.confirmed && s.ms < -80 ? t("Picture ahead|\u753B\u9762\u8D85\u524D|\u6620\u50CF\u304C\u5148\u884C") : s.conflict ? t(
               "Audio and video disagree|\u58F0\u97F3\u548C\u753B\u9762\u4E0D\u4E00\u81F4|\u97F3\u58F0\u3068\u6620\u50CF\u304C\u4E00\u81F4\u3057\u307E\u305B\u3093"
             ) : s.auto && !s.stable ? t(
               d.mode === "video" ? "Looking for shared motion|\u5BFB\u627E\u5171\u540C\u753B\u9762|\u5171\u901A\u6620\u50CF\u3092\u691C\u51FA\u4E2D" : "Listening for shared background sound|\u8BC6\u522B\u5171\u540C\u80CC\u666F\u58F0|\u5171\u901A\u306E\u74B0\u5883\u97F3\u3092\u691C\u51FA\u4E2D"
@@ -992,6 +1000,10 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
             throw Error(t("Adjustment expired|\u8C03\u6574\u5DF2\u8FC7\u671F|\u64CD\u4F5C\u304C\u7121\u52B9\u3067\u3059"));
           if (data.revision && data.revision <= revision && data.session === current?.session)
             return;
+          if (el2("error").dataset.poll) {
+            el2("error").textContent = "";
+            delete el2("error").dataset.poll;
+          }
           revision = data.revision ?? 0;
           if (cmd === "stop" || cmd === "remove") sources = [];
           render(data);
@@ -1009,6 +1021,10 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
           }
         } catch (e) {
           el2("error").removeAttribute("data-note");
+          if (cmd === "get") {
+            if (el2("error").textContent) return;
+            el2("error").dataset.poll = "1";
+          } else delete el2("error").dataset.poll;
           const reason = String(e).replace(/^(Error: )+/, "");
           if (["Preset mapping changed", "Stale adjustment", "Stale source"].includes(
             reason
@@ -1024,8 +1040,8 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
         }
       }
       main.onclick = (e) => {
-        const x = e.target;
-        if (x.tagName !== "BUTTON" || !x.dataset.key) return;
+        const x = e.target.closest("button");
+        if (!x?.dataset.key) return;
         const k = x.dataset.key, id = Number(x.closest("article")?.dataset.id);
         el2("error").textContent = "";
         el2("error").removeAttribute("data-note");

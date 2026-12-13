@@ -28,6 +28,7 @@ export type Reading = {
   conflict?: boolean;
   auto: boolean;
   stable?: boolean;
+  recentLock?: boolean;
   startedAt: number;
   confirmedAt: number;
   ms?: number | null;
@@ -105,6 +106,18 @@ export function sessionHealth(rows: Reading[], c: Context) {
       if (!s.auto) return "manual";
       if (c.videoOnly && [s.signal, ref?.signal].includes("black"))
         return "attention";
+      // A missing observation does not invalidate an already executed lock.
+      // Never use grace to authorize player commands or refresh evidence.
+      if (
+        !confirmed &&
+        s.recentLock &&
+        executed &&
+        evidenceAge !== null &&
+        evidenceAge <= 2800 &&
+        (s.ms == null || Math.abs(s.ms - s.signed) <= 20) &&
+        Math.abs(s.signed + c.picture - s.applied + s.trim) <= 80
+      )
+        return "locked";
       if (!confirmed)
         return c.now - (s.confirmedAt || s.startedAt) > 60000
           ? "attention"

@@ -241,3 +241,84 @@ async function testCorrection() {
   );
 }
 void testCorrection();
+
+const miss = { stable: false, recentLock: true, ms: null };
+assert.equal(state(miss).health, "locked");
+assert.equal(state(miss).states[1].confirmed, false);
+assert.equal(state(miss).states[1].residual, null);
+assert.equal(state({ ...miss, confirmedAt: 7000 }).health, "holding");
+assert.equal(state({ ...miss, ms: 1000 }).health, "holding");
+assert.equal(state({ ...miss, conflict: true }).health, "conflict");
+assert.equal(state(miss, { interrupted: true }).health, "interrupted");
+assert.equal(state(miss, {}, { loading: true }).health, "buffering");
+assert.equal(
+  state(
+    { ms: -1600, signed: -1600, applied: 0, target: 0 },
+    { target: 1600, applied: 1600 },
+    { picture: 1610 },
+  ).health,
+  "locked",
+);
+
+// Exercise the same message protocol used by the popup's delayed window.
+async function testVideoGrowth() {
+  const { Relay } = await import("../src/relay");
+  Object.defineProperty(globalThis, "window", {
+    value: globalThis,
+    configurable: true,
+  });
+  let started = 0;
+  const relay = new Relay(
+    "",
+    undefined,
+    1200,
+    (reason) => assert.fail(reason),
+    () => started++,
+  );
+  const viewer = new BroadcastChannel("castphase-" + relay.key);
+  try {
+    const wait = async (f: () => boolean) => {
+      for (let i = 0; i < 100 && !f(); i++)
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      assert(f());
+    };
+    viewer.postMessage({ type: "config", width: 640, height: 360, fps: 30 });
+    const frame = (delay: number) =>
+      viewer.postMessage({
+        type: "progress",
+        delay,
+        playing: true,
+        measured: delay,
+        renderedAt: Date.now(),
+        bytes: 5000,
+        queued: delay,
+      });
+    frame(1200);
+    await wait(() => started === 1);
+    relay.follow(1700);
+    relay.follow(undefined);
+    relay.follow(1700);
+    assert.equal(relay.delay, 1200);
+    let extension = 0;
+    viewer.onmessage = (e) => {
+      if (e.data.type === "extend") extension = e.data.delay;
+    };
+    relay.follow(1700);
+    await wait(() => extension > 1700);
+    assert(!relay.playing);
+    frame(1200);
+    frame(extension);
+    await wait(() => relay.playing);
+    assert.equal(relay.stats.measured, extension);
+    assert.equal(started, 2);
+    console.log("Video growth and stale frame rejection passed");
+  } finally {
+    relay.close("");
+    viewer.close();
+    Reflect.deleteProperty(globalThis, "window");
+  }
+}
+testVideoGrowth().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

@@ -311,7 +311,9 @@
           if (!state.error)
             try {
               await chrome.windows.create({
-                url: url("viewer.html#" + state.session),
+                url: url(
+                  "viewer.html#" + state.viewer.key + (state.viewer.selecting ? ":" + state.viewer.delay : "")
+                ),
                 type: "popup",
                 width: 1e3,
                 height: 640

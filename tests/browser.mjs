@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import assert from "node:assert/strict";
 const visual = !!process.env.VISUAL;
+const onDemand = !!process.env.ON_DEMAND;
 const reverse = !!process.env.REVERSE;
 const clip = reverse
   ? execFileSync(
@@ -122,6 +123,7 @@ const c = await chromium.launchPersistentContext("", {
     "--disable-extensions-except=" + path,
     "--load-extension=" + path,
     "--no-sandbox",
+    ...(onDemand ? ["--auto-select-tab-capture-source-by-title=Local /a"] : []),
     "--disable-dev-shm-usage",
     "--disable-gpu",
     "--disable-background-timer-throttling",
@@ -166,7 +168,7 @@ try {
     } else {
       key("Tab");
       key("Tab");
-      if (reverse && name === "a") {
+      if (reverse && !onDemand && name === "a") {
         key("Tab");
         key("Tab");
         key("space");
@@ -205,7 +207,7 @@ try {
       "sources",
       state.sources.map((s) => [s.hd, s.signal, s.title]),
     );
-    assert(state.sources[0].hd);
+    assert.equal(state.sources[0].hd, !onDemand);
     await pic.evaluate(() => document.querySelector("video").play());
     const wait = async (fn) => {
       let d;
@@ -273,6 +275,10 @@ try {
     await panel.click("[data-action=viewer]");
     const win = await windowPromise;
     win.on("pageerror", console.error);
+    if (onDemand) {
+      await wait((d) => d.viewer?.selecting && d.sessionHealth === "buffering");
+      await win.getByText("Select picture tab").click();
+    }
     console.log("viewer", (await wait((d) => d.viewer?.playing)).viewer);
     console.log("viewer label", await win.locator("output").innerText());
     assert(
@@ -289,7 +295,19 @@ try {
           .data.some((v, i) => i % 4 !== 3 && v > 65),
       ),
     );
-    console.log("decoded delayed video");
+    const aligned = await wait(
+      (d) =>
+        d.viewer?.playing &&
+        d.sessionHealth === "locked" &&
+        Number.isFinite(d.sources[1].residual),
+    );
+    assert(aligned.viewer.measured > 800);
+    assert(Math.abs(aligned.sources[1].residual) <= (visual ? 150 : 80));
+    console.log(
+      "decoded delayed video",
+      aligned.viewer.measured,
+      aligned.sources[1].residual,
+    );
     await win.close();
     await wait((d) => !d.viewer);
     await panel.bringToFront();
@@ -409,12 +427,9 @@ try {
             "html[data-mode=" + theme + "][data-collection=" + collection + "]",
           );
           await sleep(350);
-          await ui
-            .locator("main")
-            .screenshot({
-              path:
-                "artifacts/screenshots/" + collection + "-" + theme + ".png",
-            });
+          await ui.locator("main").screenshot({
+            path: "artifacts/screenshots/" + collection + "-" + theme + ".png",
+          });
         }
       }
       await panel.selectOption("#theme", "dark");

@@ -30,7 +30,8 @@ Close the popup and keep watching. Choose **Mix** to hear both feeds, **Original
 | What you notice | What to do |
 | --- | --- |
 | Commentary arrives early | Let Auto delay it. Large gaps need time to fill the audio buffer, up to 180 seconds. |
-| The picture is ahead | Choose **Align once**. With permission, CastPhase can rewind, pause or briefly adjust the original player's speed. Completed seeks remain in effect. |
+| The picture is ahead | Choose **Adjust player**. With permission, CastPhase can rewind, pause or briefly adjust the original player's speed. Completed seeks remain in effect. |
+| The player cannot rewind | Choose **Buffer video**. In the new window select **Select picture tab** and share the original picture tab only. Watch there after buffering and verification. Close it to return to live video. |
 | Matching takes a long time | Check that both feeds carry the same event sound. With different soundtracks, reconnect both with **Include video** and try **Visual** if they show the same footage. |
 | The last delay is held | A break, replay or stalled input can interrupt matching. **Check sync** requests fresh evidence. Use **Resync** after a jump. |
 | A small offset remains | Open **Sync details**. Use the arrow keys for 10 ms steps, Shift + arrow for 1 ms, or enter `+100ms` or `0.750s`. Home resets the adjustment. |

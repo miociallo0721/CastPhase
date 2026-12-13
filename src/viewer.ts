@@ -1,4 +1,5 @@
-export {};
+import { labels, type Health } from "./health";
+import { Relay } from "./relay";
 const canvas = document.querySelector("canvas")!,
   g = canvas.getContext("2d")!,
   label = document.querySelector("output")!;
@@ -10,7 +11,23 @@ const lang =
       ? "2"
       : "0");
 const t = (s: string) => s.split("|")[lang];
-const channel = new BroadcastChannel("castphase-" + location.hash.slice(1));
+const [key, requested] = location.hash.slice(1).split(":");
+const channel = new BroadcastChannel("castphase-" + key);
+let local: Relay | undefined, stream: MediaStream | undefined;
+const pick = document.createElement("button");
+const probe = document.createElement("canvas");
+probe.width = 16;
+probe.height = 9;
+const pixels = probe.getContext("2d", { willReadFrequently: true })!;
+let lastVisible = 0,
+  lastProbe = 0;
+let health: Health = "verifying";
+let selecting = !!requested;
+function release() {
+  stream?.getTracks().forEach((track) => track.stop());
+  local?.close("");
+  pick.remove();
+}
 let renderedAt = 0,
   measured = 0,
   displayed = 0,
@@ -21,6 +38,7 @@ let decoder: VideoDecoder | undefined,
   maxFrames = 0,
   delay = 0,
   bytes = 0,
+  heartbeat = Date.now(),
   last = Date.now(),
   playing = false,
   ended = false;
@@ -34,6 +52,7 @@ closeButton.onclick = () => window.close();
 function stop(reason: string) {
   if (ended) return;
   ended = true;
+  release();
   clearInterval(tick);
   clearInterval(report);
   if (decoder?.state === "configured") decoder.close();
@@ -41,19 +60,46 @@ function stop(reason: string) {
   g.clearRect(0, 0, canvas.width, canvas.height);
   channel.postMessage({ type: "close", reason });
   channel.close();
-  label.textContent = reason
-    ? t("Video unavailable|画面不可用|映像を利用できません") + " · " + reason
-    : t("Stopped|已停止|停止");
+  label.textContent =
+    reason === "cancelled"
+      ? t(
+          "Sharing cancelled or denied|已取消或未授权共享|共有をキャンセルしました",
+        )
+      : reason === "tab-only"
+        ? t(
+            "Only browser tabs are supported|只能共享浏览器标签页|ブラウザタブのみ対応",
+          )
+        : reason
+          ? t("Video unavailable|画面不可用|映像を利用できません") +
+            " · " +
+            reason
+          : t("Stopped|已停止|停止");
 }
 channel.onmessage = ({ data }) => {
   if (ended) return;
+  if (data.type === "health") {
+    if (Object.hasOwn(labels, data.health)) health = data.health;
+    return;
+  }
+  if (data.type === "heartbeat") {
+    heartbeat = Date.now();
+    return;
+  }
   last = Date.now();
   if (data.type === "ended") {
     stop(data.reason);
     return;
   }
   try {
+    if (data.type === "extend") {
+      delay = data.delay;
+      limit = data.limit;
+      maxFrames = data.frames;
+      playing = false;
+      health = "verifying";
+    }
     if (data.type === "config") {
+      lastVisible = Date.now() + data.delay;
       canvas.width = data.width;
       canvas.height = data.height;
       delay = data.delay;
@@ -62,7 +108,19 @@ channel.onmessage = ({ data }) => {
       decoder = new VideoDecoder({
         output(frame) {
           try {
-            if (!ended) {
+            if (!ended && Date.now() - frame.timestamp / 1000 >= delay) {
+              if (requested && Date.now() - lastProbe >= 400) {
+                lastProbe = Date.now();
+                pixels.drawImage(frame, 0, 0, 16, 9);
+                if (
+                  pixels
+                    .getImageData(0, 0, 16, 9)
+                    .data.some((v, i) => i % 4 !== 3 && v >= 14)
+                )
+                  lastVisible = lastProbe;
+                else if (lastProbe - lastVisible > 2000) return stop("black");
+                else if (!playing) return;
+              }
               g.drawImage(frame, 0, 0);
               renderedAt = Date.now();
               measured = renderedAt - frame.timestamp / 1000;
@@ -92,7 +150,10 @@ channel.onmessage = ({ data }) => {
   }
 };
 const tick = setInterval(() => {
-  if (Date.now() - last > 6000) {
+  if (
+    (requested && Date.now() - heartbeat > 8000) ||
+    (!selecting && Date.now() - last > 6000)
+  ) {
     stop("timeout");
     return;
   }
@@ -125,23 +186,25 @@ const report = setInterval(() => {
   const queued = frames.length
     ? Math.min(delay, Date.now() - frames[0].timestamp / 1000)
     : 0;
-  label.textContent =
-    (playing
-      ? t("Delayed video|延迟画面|遅延映像")
-      : t("Buffering|缓冲中|蓄積中")) +
-    " · " +
-    ((playing ? delay : delay - queued) / 1000).toFixed(2) +
-    " s · " +
-    canvas.width +
-    "×" +
-    canvas.height +
-    " · " +
-    (bytes / 1048576).toFixed(1) +
-    " MiB · " +
-    fps +
-    " fps";
+  if (!selecting)
+    label.textContent =
+      (playing
+        ? t(health === "locked" ? "In sync|已同步|同期済み" : labels[health][1])
+        : t("Video ready in|画面缓存剩余|映像準備まで")) +
+      " · " +
+      ((playing ? measured : delay - queued) / 1000).toFixed(2) +
+      " s · " +
+      canvas.width +
+      "×" +
+      canvas.height +
+      " · " +
+      (bytes / 1048576).toFixed(1) +
+      " MiB · " +
+      fps +
+      " fps";
   channel.postMessage({
     type: "progress",
+    delay,
     queued,
     bytes,
     playing,
@@ -150,4 +213,43 @@ const report = setInterval(() => {
   });
 }, 200);
 window.addEventListener("pagehide", () => stop(""));
-channel.postMessage({ type: "open" });
+if (selecting) {
+  label.textContent = t(
+    "Share the original picture tab only|请选择原画面所在的标签页|元映像のタブを選択してください",
+  );
+  pick.textContent = t("Select picture tab|选择画面标签页|映像タブを選択");
+  full.before(pick);
+  pick.onclick = async () => {
+    pick.disabled = true;
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({
+        video: {
+          displaySurface: "browser",
+          width: { max: 3840 },
+          height: { max: 2160 },
+          frameRate: { max: 60 },
+        },
+        audio: false,
+        selfBrowserSurface: "exclude",
+        monitorTypeSurfaces: "exclude",
+        surfaceSwitching: "exclude",
+      } as DisplayMediaStreamOptions);
+      if (ended) return release();
+      const track = stream.getVideoTracks()[0];
+      if (track.getSettings().displaySurface !== "browser")
+        return stop("tab-only");
+      track.onended = () => stop("");
+      const video = document.createElement("video");
+      video.muted = true;
+      video.srcObject = stream;
+      await video.play();
+      if (ended) return;
+      local = new Relay(key, video, Number(requested), stop, () => {});
+      selecting = false;
+      pick.remove();
+      channel.postMessage({ type: "open" });
+    } catch {
+      stop("cancelled");
+    }
+  };
+} else channel.postMessage({ type: "open" });

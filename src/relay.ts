@@ -1,6 +1,8 @@
 import { budget } from "./video";
 // Only the explicitly opened extension viewer receives video. No storage or network.
 export class Relay {
+  readonly key = crypto.randomUUID();
+  selecting = false;
   private channel: BroadcastChannel;
   private encoder?: VideoEncoder;
   private timer = 0;
@@ -8,6 +10,33 @@ export class Relay {
   private frames = 0;
   private closed = false;
   playing = false;
+  displayedSince = 0;
+  private shortfalls = 0;
+  private health = "";
+  reportHealth(health: string) {
+    if (!this.playing || this.health === health || this.closed) return;
+    this.health = health;
+    this.channel.postMessage({ type: "health", health });
+  }
+  // Only grow on consecutive confirmed measurements. Keep the old picture
+  // on screen while the decoder accumulates the missing time.
+  follow(ms: number | undefined) {
+    if (!this.playing || ms == null || ms <= this.delay + 80 || ms > 180000) {
+      this.shortfalls = 0;
+      return;
+    }
+    if (++this.shortfalls < 2) return;
+    this.shortfalls = 0;
+    const delay = Math.min(180000, Math.ceil(ms + 120));
+    const { width, height, fps } = this.stats;
+    const plan = budget(width, height, fps, delay);
+    if (!plan.allowed) return this.end("memory");
+    this.health = "";
+    this.delay = delay;
+    this.stats.limit = plan.limit;
+    this.playing = false;
+    this.channel.postMessage({ type: "extend", delay, ...plan });
+  }
   stats = {
     queued: 0,
     renderedAt: 0,
@@ -23,42 +52,52 @@ export class Relay {
   };
   constructor(
     session: string,
-    private video: HTMLVideoElement,
+    private video: HTMLVideoElement | undefined,
     public delay: number,
     private end: (reason: string) => void,
     ready: () => void,
   ) {
-    this.channel = new BroadcastChannel("castphase-" + session);
+    this.selecting = !video;
+    this.channel = new BroadcastChannel("castphase-" + (session || this.key));
     this.channel.onmessage = ({ data }) => {
       this.last = Date.now();
-      if (data.type === "open" && !this.encoder) void this.start();
+      if (data.type === "open" && !this.encoder && this.video)
+        void this.start();
+      if (!this.video && data.type === "config") {
+        this.selecting = false;
+        const { width, height, fps, bitrate, limit } = data;
+        Object.assign(this.stats, { width, height, fps, bitrate, limit });
+      }
       if (data.type === "close") this.end(data.reason || "");
       if (data.type === "progress") {
+        if (data.delay !== this.delay) return;
         this.stats.queued = data.queued;
         this.stats.renderedAt = data.renderedAt;
         this.stats.measured = data.measured;
         this.stats.bytes = data.bytes;
         if (data.playing && !this.playing) {
           this.playing = true;
+          this.displayedSince = Date.now();
           ready();
         }
       }
     };
     this.timer = window.setInterval(() => {
+      if (!this.video) this.channel.postMessage({ type: "heartbeat" });
       if (Date.now() - this.last > 8000) this.end("timeout");
     }, 1000);
   }
   private async start() {
-    const width = (this.stats.width = this.video.videoWidth & ~1),
-      height = (this.stats.height = this.video.videoHeight & ~1);
+    const video = this.video!;
+    const width = (this.stats.width = video.videoWidth & ~1),
+      height = (this.stats.height = video.videoHeight & ~1);
     const fps = (this.stats.fps = Math.min(
       60,
       Math.max(
         1,
         Math.round(
-          (this.video.srcObject as MediaStream)
-            .getVideoTracks()[0]
-            .getSettings().frameRate || 30,
+          (video.srcObject as MediaStream).getVideoTracks()[0].getSettings()
+            .frameRate || 30,
         ),
       ),
     ));
@@ -121,10 +160,10 @@ export class Relay {
             this.end("stalled");
             return;
           }
-          const count = this.video.getVideoPlaybackQuality().totalVideoFrames;
+          const count = video.getVideoPlaybackQuality().totalVideoFrames;
           if (count > 0 && count === previous) return;
           previous = count;
-          if (encoder.encodeQueueSize > 3 || this.video.readyState < 2) {
+          if (encoder.encodeQueueSize > 3 || video.readyState < 2) {
             this.stats.skipped++;
             if (++overload > fps * 2) this.end("overload");
             return;
@@ -132,7 +171,7 @@ export class Relay {
           try {
             produced = Date.now();
             overload = Math.max(0, overload - 1);
-            const frame = new VideoFrame(this.video, {
+            const frame = new VideoFrame(video, {
               timestamp: Date.now() * 1000,
             });
             try {
