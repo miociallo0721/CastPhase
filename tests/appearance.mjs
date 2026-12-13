@@ -140,8 +140,36 @@ export async function audit({ c, panel, base, connect }) {
   await change(180000);
   await sweep("buffering", 2, "warning");
   await change(310);
-  const third = await connect("c");
+  // The toolbar popup is not exposed as a Playwright page on Linux.
+  // Walk the real tab order on its already-expanded extension-page twin.
+  await popup.bringToFront();
+  await popup.focus("#expand");
+  let steps = 0;
+  while (
+    !(await popup.evaluate(() =>
+      document.activeElement?.matches("[data-key=add]"),
+    ))
+  ) {
+    assert(++steps < 20, "Keyboard cannot reach Add source");
+    await popup.keyboard.press("Tab");
+  }
+  console.log("Keyboard steps to add", steps);
+  const third = await connect("c", steps);
   await sweep("multi", 3);
+  await panel.click("[data-key=save]");
+  await panel.click("[data-key=load]");
+  const dialog = panel.locator("dialog[open]");
+  await dialog.waitFor();
+  const assignments = dialog.locator("label select");
+  assert.equal(await assignments.count(), 3);
+  assert(await dialog.locator("button").first().isDisabled());
+  await assignments.nth(1).selectOption({ index: 2 });
+  await assignments.nth(2).selectOption({ index: 2 });
+  assert(await dialog.locator("button").first().isDisabled());
+  await assignments.nth(2).selectOption({ index: 3 });
+  assert(await dialog.locator("button").first().isEnabled());
+  await panel.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
   const after = await diag();
   assert(after.channels[1].available > before.channels[1].available);
   assert.equal(after.channels[1].applied, 310);

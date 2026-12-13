@@ -148,7 +148,7 @@ try {
     await panel.evaluate(() => (localStorage.theme = "dark"));
   await panel.evaluate((v) => (localStorage.visual = v), visual);
   await panel.reload();
-  async function connect(name) {
+  async function connect(name, addSteps) {
     const p = await c.newPage();
     if (reverse || visual) await p.setViewportSize({ width: 480, height: 270 });
     await p.goto("http://127.0.0.1:" + server.address().port + "/" + name);
@@ -177,7 +177,8 @@ try {
       }
       if (name === "c") {
         key("Return");
-        for (let i = 0; i < 8; i++) key("Tab");
+        assert(Number.isInteger(addSteps) && addSteps > 0);
+        for (let i = 0; i < addSteps; i++) key("Tab");
       }
       key("Return");
     }
