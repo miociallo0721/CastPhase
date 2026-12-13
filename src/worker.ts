@@ -150,8 +150,15 @@ self.onmessage = ({ data: d }) => {
             25,
             hint / 200 || undefined,
           );
-          if (slow?.valid && slow.score > 0.31 && slow.margin > 0.14)
-            video = { ...slow, lag: slow.lag * 2 };
+          if (slow?.valid && slow.score > 0.31 && slow.margin > 0.14) {
+            const coarseLag = slow.lag * 2;
+            // Use the 100 ms bin only within the verified coarse peak.
+            const refined =
+              video?.valid &&
+              video.margin > 0.14 &&
+              Math.abs(video.lag - coarseLag) === 1;
+            video = { ...slow, lag: refined ? video!.lag : coarseLag };
+          }
         }
         const visual =
           video?.valid && video.score > 0.31 && video.margin > 0.14
@@ -223,20 +230,32 @@ self.onmessage = ({ data: d }) => {
       channel.side = undefined;
   }
   if (d.v) {
-    tracks.get(d.id)!.videoTick = d.t;
-    if (Math.hypot(...d.v) > 0.58) tracks.get(d.id)!.motionAt = d.t * 5;
-    if (!v.has(d.t) || Math.hypot(...d.v) > Math.hypot(...v.get(d.t)!))
-      v.set(d.t, d.v);
+    const channel = tracks.get(d.id)!;
+    const strength = Math.hypot(...d.v);
+    if (strength > 0.58) channel.motionAt = d.t * 5;
+    const existing = v.get(d.t);
+    if (existing && Math.hypot(...existing) >= strength) return;
+    channel.videoTick = d.t;
+    v.set(d.t, d.v);
+    // Adjacent 200 ms bins overlap by one observed tick. A transient
+    // straddling the sampling boundary can still corroborate the fine lag.
+    // Recompute from raw ticks so a duplicate does not vote twice.
     const t = Math.floor(d.t / 2);
-    const prev = coarse.get(t);
-    if (!prev) coarse.set(t, d.v);
+    const prev = v.get(t * 2 - 1),
+      mid = v.get(t * 2),
+      last = v.get(t * 2 + 1);
+    if (!prev && !(mid && last)) coarse.set(t, d.v);
     else {
-      const pooled = prev.map((value, i) => value + d.v[i]);
-      const norm = Math.max(1, Math.hypot(...pooled));
-      coarse.set(
-        t,
-        pooled.map((x) => x / norm),
-      );
+      const pooled = new Float32Array(d.v.length);
+      let power = 0;
+      for (let i = 0; i < pooled.length; i++) {
+        const value = (prev?.[i] ?? 0) + (mid?.[i] ?? 0) + (last?.[i] ?? 0);
+        pooled[i] = value;
+        power += value * value;
+      }
+      const norm = Math.max(1, Math.sqrt(power));
+      for (let i = 0; i < pooled.length; i++) pooled[i] /= norm;
+      coarse.set(t, pooled);
     }
     if (coarse.size > 950) coarse.delete(coarse.keys().next().value!);
     if (v.size > 1900) v.delete(v.keys().next().value!);

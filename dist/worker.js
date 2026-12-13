@@ -24,14 +24,23 @@
     const result = localVotes(a, b, m.lag);
     if (result) return { ...m, ...result };
   }
-  function localVotes(a, b, lag) {
+  function smooth(input, out) {
+    let mean = 0;
+    for (let i = 0; i < 120; i++) mean += input[i];
+    mean /= 120;
+    for (let i = 0; i < 120; i++)
+      out[i] = ((input[i - 1] ?? input[i]) + 2 * input[i] + (input[i + 1] ?? input[i])) * 0.25 - mean;
+  }
+  function localVotes(a, b, lag, filtered = false) {
     const end = Math.min(a.last, b.last) + Math.min(0, lag);
     const votes = [];
-    const y = new Float32Array(600), scores = new Float32Array(289);
+    const probe = new Float32Array(120), y = new Float32Array(600), scores = new Float32Array(289);
     for (let j = 0; j < 48; j++) {
       const t = end - 3 - j * 2;
-      const x = a.pcm.get(t);
-      if (!x) continue;
+      const raw = a.pcm.get(t);
+      if (!raw) continue;
+      if (filtered) smooth(raw, probe);
+      const x = filtered ? probe : raw;
       let ready = true;
       for (let k = 0; k < 5; k++) {
         const p = b.pcm.get(t - lag - 2 + k);
@@ -39,17 +48,19 @@
           ready = false;
           break;
         }
-        y.set(p, k * 120);
+        if (filtered) smooth(p, y.subarray(k * 120, (k + 1) * 120));
+        else y.set(p, k * 120);
       }
       if (!ready) continue;
       let peak = 0, shift = 0, energy = 0;
-      for (let i = 1; i < 120; i++) energy += (x[i] - x[i - 1]) ** 2;
+      for (let i = 1; i < 120; i++)
+        energy += (filtered ? x[i] : x[i] - x[i - 1]) ** 2;
       if (energy < 1e-7) continue;
       for (let d = -144; d <= 144; d++) {
         let cross = 0, power = 0;
         for (let i = 1, k = 241 - d; i < 120; i++, k++) {
-          const v = y[k] - y[k - 1];
-          cross += (x[i] - x[i - 1]) * v;
+          const v = filtered ? y[k] : y[k] - y[k - 1];
+          cross += (filtered ? x[i] : x[i] - x[i - 1]) * v;
           power += v * v;
         }
         const r = scores[d + 144] = Math.abs(cross) / Math.sqrt(energy * power + 1e-18);
@@ -81,18 +92,20 @@
   }
   function locateBed(a, b, m) {
     const end = Math.min(a.last, b.last);
+    const samples = new Float32Array(202 * 120), p = new Float32Array(120);
     for (const [x, y, sign] of [
       [a, b, 1],
       [b, a, -1]
     ]) {
-      const samples = new Float32Array(202 * 120);
+      samples.fill(0);
       for (let j = 0; j < 202; j++) {
-        const p = y.pcm.get(end - 201 + j);
-        if (p) samples.set(p, j * 120);
+        const p2 = y.pcm.get(end - 201 + j);
+        if (p2) smooth(p2, samples.subarray(j * 120, (j + 1) * 120));
       }
       for (const back of [1, 18, 39]) {
-        const p = x.pcm.get(end - back);
-        if (!p) continue;
+        const raw = x.pcm.get(end - back);
+        if (!raw) continue;
+        smooth(raw, p);
         const stop = (201 - back) * 120;
         let energy = 0, power = 0, peak = 0, second = 0, at = 0;
         for (let i = 0; i < 120; i++) {
@@ -113,7 +126,7 @@
         }
         if (peak < 0.65 || peak - second < 0.14) continue;
         const lag = sign * Math.round((stop - at) / 120);
-        const votes = localVotes(a, b, lag);
+        const votes = localVotes(a, b, lag, true);
         if (votes && votes.shortWindows >= 24)
           return {
             ...m,
@@ -457,8 +470,11 @@
                   25,
                   hint / 200 || void 0
                 );
-                if (slow?.valid && slow.score > 0.31 && slow.margin > 0.14)
-                  video = { ...slow, lag: slow.lag * 2 };
+                if (slow?.valid && slow.score > 0.31 && slow.margin > 0.14) {
+                  const coarseLag = slow.lag * 2;
+                  const refined = video?.valid && video.margin > 0.14 && Math.abs(video.lag - coarseLag) === 1;
+                  video = { ...slow, lag: refined ? video.lag : coarseLag };
+                }
               }
               const visual = video?.valid && video.score > 0.31 && video.margin > 0.14 ? video : void 0;
               const conflict = visual && audio?.valid && Math.abs(visual.lag * 100 - audio.ms) > 300;
@@ -513,20 +529,27 @@
             channel.side = void 0;
         }
         if (d.v) {
-          tracks.get(d.id).videoTick = d.t;
-          if (Math.hypot(...d.v) > 0.58) tracks.get(d.id).motionAt = d.t * 5;
-          if (!v.has(d.t) || Math.hypot(...d.v) > Math.hypot(...v.get(d.t)))
-            v.set(d.t, d.v);
+          const channel = tracks.get(d.id);
+          const strength = Math.hypot(...d.v);
+          if (strength > 0.58) channel.motionAt = d.t * 5;
+          const existing = v.get(d.t);
+          if (existing && Math.hypot(...existing) >= strength) return;
+          channel.videoTick = d.t;
+          v.set(d.t, d.v);
           const t = Math.floor(d.t / 2);
-          const prev = coarse.get(t);
-          if (!prev) coarse.set(t, d.v);
+          const prev = v.get(t * 2 - 1), mid = v.get(t * 2), last = v.get(t * 2 + 1);
+          if (!prev && !(mid && last)) coarse.set(t, d.v);
           else {
-            const pooled = prev.map((value, i) => value + d.v[i]);
-            const norm = Math.max(1, Math.hypot(...pooled));
-            coarse.set(
-              t,
-              pooled.map((x) => x / norm)
-            );
+            const pooled = new Float32Array(d.v.length);
+            let power = 0;
+            for (let i = 0; i < pooled.length; i++) {
+              const value = (prev?.[i] ?? 0) + (mid?.[i] ?? 0) + (last?.[i] ?? 0);
+              pooled[i] = value;
+              power += value * value;
+            }
+            const norm = Math.max(1, Math.sqrt(power));
+            for (let i = 0; i < pooled.length; i++) pooled[i] /= norm;
+            coarse.set(t, pooled);
           }
           if (coarse.size > 950) coarse.delete(coarse.keys().next().value);
           if (v.size > 1900) v.delete(v.keys().next().value);

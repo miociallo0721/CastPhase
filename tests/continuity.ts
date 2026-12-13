@@ -119,3 +119,21 @@ const repeat = new Track();
 for (let t = 0; t < 220; t++) repeat.add(t, a.pcm.get(t % 10)!);
 assert(!locateBed(repeat, repeat, misleading));
 console.log("Ambiguous envelope, unrelated and repeating beds passed");
+// 8:1 box decimation of one broadband source with independent half-sample
+// phases. Neither integer alignment can reconstruct the shared samples.
+const x = new Track(),
+  y = new Track();
+const raw = Float32Array.from({ length: 220 * 960 + 4 }, () => rand());
+for (let i = 0; i < 220; i++) {
+  for (const [track, phase] of [
+    [x, 0],
+    [y, 4],
+  ] as const) {
+    const p = new Float32Array(120);
+    for (let j = 0; j < 960; j++) p[j >> 3] += raw[i * 960 + j + phase] / 8;
+    track.add(i + (phase ? 5 : 0), p);
+  }
+}
+const half = locateBed(x, y, misleading);
+assert(half && Math.abs(half.ms + 100) < 1);
+console.log("Fractional resampling phase", half.ms, half.shortWindows);

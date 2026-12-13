@@ -208,3 +208,18 @@ const count = results.length;
 send({ ref: 1, mode: "audio", tick: 112 });
 assert.equal(results.length, count);
 console.log("Four-source freeze, duplicate and release checks passed");
+// Sparse motion near sampling boundaries with an odd number of ticks of lag.
+for (let t = 0; t < 100; t++) {
+  for (const id of [1, 2]) {
+    const tick = t - (id === 2 ? 13 : 0);
+    const v = Float32Array.from({ length: 144 }, (_, i) =>
+      tick % 4 === 0 ? Math.sin((i + 1) * (tick + 1) * 1.739) / 8.5 : 0,
+    );
+    send({ id, t, v });
+  }
+  if (t === 80 || t === 96)
+    send({ ref: 1, mode: "video", tick: t, request: t });
+}
+assert(results.at(-1).stable);
+assert.equal(results.at(-1).ms, -1300);
+console.log("Sparse motion reacquired", results.at(-1).ms);
