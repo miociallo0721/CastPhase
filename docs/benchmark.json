@@ -2,12 +2,12 @@
   "cpu": "AMD EPYC 9V74 80-Core Processor",
   "node": "v24.22.3",
   "platform": "linux",
-  "elapsedMs": 17267.205115,
+  "elapsedMs": 31171.602248,
   "cpuUs": {
-    "user": 16696480,
-    "system": 641814
+    "user": 31387844,
+    "system": 2293648
   },
-  "maxRSSKiB": 367844,
+  "maxRSSKiB": 344148,
   "results": [
     {
       "level": 0,
@@ -19,7 +19,7 @@
       "median": 0,
       "p95": 0,
       "p99": 0,
-      "maxComputeMs": 119.12771600000042
+      "maxComputeMs": 165.6080879999995
     },
     {
       "level": 0.5,
@@ -31,7 +31,7 @@
       "median": 0,
       "p95": 0,
       "p99": 0,
-      "maxComputeMs": 105.30798099999993
+      "maxComputeMs": 104.31000399999903
     },
     {
       "level": 1,
@@ -43,7 +43,7 @@
       "median": 0,
       "p95": 0,
       "p99": 0,
-      "maxComputeMs": 106.04729899999984
+      "maxComputeMs": 129.64766899999813
     },
     {
       "level": 2,
@@ -55,7 +55,7 @@
       "median": null,
       "p95": null,
       "p99": null,
-      "maxComputeMs": 165.76964600000065
+      "maxComputeMs": 166.28558899999916
     }
   ]
 }

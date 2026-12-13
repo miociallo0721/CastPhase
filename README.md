@@ -2,7 +2,7 @@
 
 **Your screen. Your commentary. In sync.**
 
-English · [简体中文](README.zh-CN.md) · [Download 0.11.1 prerelease](https://github.com/miociallo0721/CastPhase/raw/main/release/CastPhase.zip) · [Demo](assets/demo.gif)
+English · [简体中文](README.zh-CN.md) · [Download 0.12.0 development build](https://github.com/miociallo0721/CastPhase/raw/main/release/CastPhase.zip) · [Demo](assets/demo.gif)
 
 Watch a race on one site and listen to commentary from another. CastPhase uses the engine sounds, crowd reactions or game effects shared by both broadcasts to estimate their timing difference. The commentators can speak different languages.
 
@@ -31,14 +31,16 @@ In Signature, blue marks the reference and pink marks commentary. The lock label
 ## Stay in sync
 
 - **Playing tabs** lists audible and captured tabs. Titles and icons for other tabs require optional access. Selecting a tab switches to it. Open CastPhase there to authorize capture.
+**In sync** requires fresh evidence, a settled delay and an estimated residual within tolerance. The residual accounts for intentional trim. It cannot measure Bluetooth, speaker or screen latency. **Verifying** waits for fresh samples from both sources. **Holding delay** means the old delay is still playing without a current match. After an automatic rewind, CastPhase checks for excess delay and can compensate with audio after a new match.
+
 - **Holding delay** keeps the last confirmed timing through missing evidence. A sustained shift requires repeated confirmation. The toolbar shows ✓ for a confirmed match, Ⅱ for holding, … for matching, ! for attention, M for manual and 1 for an unpaired source.
 - **Sync details → Check sync** measures residual timing while holding the current tap. A positive residual means more commentary delay is needed. The result can be inconclusive. **Resync** clears previous matching evidence.
 - **Console → Mix → Voice focus** adjusts the commentary channel's estimated voice and background independently. Select Mix in the route selector to hear original audio too. Centered sound effects and mono mixes can leak into the voice band. Leave both sliders at 100% to bypass.
-- **Save site mix** remembers settings for each ordered site combination. Enable **Recall saved mix on pairing** to apply it after connecting. Capture and player access still need fresh consent. **Forget all** clears saved mixes.
+- **Save site mix** stores local settings by site and role. **Recall saved mix on pairing** only restores clear matches. Use **Recall** to assign ambiguous tracks or skip missing sources. **Forget all** clears saved mixes. Capture and player control always need fresh consent.
 
 ## When the picture is ahead
 
-[0.11.1 browser results and limitations](docs/CONTINUITY.md)
+[0.12.0 verification and release gates](docs/RELIABILITY.md)
 
 
 **Align once** slows a normal-speed player to 0.95× for small gaps up to 650 ms. For larger gaps it rewinds within the available range or briefly pauses and resumes. The extension checks for live catch-up and measures again. To allow automatic corrections, opt in under **Picture options** before connecting the first tab or choose **Auto this session** when a lag appears. This applies to a single commentary source. Stop adjustment cancels temporary rate changes or pauses. Completed seeks remain in effect.

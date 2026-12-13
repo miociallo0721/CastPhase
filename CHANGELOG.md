@@ -31,3 +31,12 @@ Guided pairing, commentary selection on the second connection, two-source swap, 
 - Account for extra player delay after automatic rewind and yield to user playback changes.
 - Reject stale capture evidence and verify difficult mono backgrounds across multiple short windows.
 - Check playback speed restoration, raw offset and compensated residual separately in the reverse browser test.
+
+## 0.12.0 · Reliability development build
+
+- Derive session and track health from input continuity, evidence age, conflicts, player and viewer progress, buffer fill, executed taps and residual error.
+- Require new input from both tabs for Check sync. Ignore superseded analysis and retain unverified audio through timeline resets.
+- Measure excess and insufficient rewind. Verify again after native playback changes. Cancel temporary control on external intervention.
+- Serialize timing operations, apply relative changes against engine state and keep manual delay separate from automatic trim. Move mono output after the stereo delay.
+- Read legacy site mixes and require explicit assignment for ambiguous mappings. Add independent reverse, hold and interaction CI jobs and a scheduled worklet simulation.
+- See [verification and open risks](docs/RELIABILITY.md) before using this build for live events.

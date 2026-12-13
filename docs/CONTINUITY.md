@@ -1,3 +1,5 @@
+> [0.12.0 可靠性审计、复现步骤与未通过项](RELIABILITY.md)
+
 # CastPhase 0.11.1 · Seek recovery
 
 Linux, Chromium 160.0.8195.19 with the packaged extension loaded unpacked. Two local tabs played generated WebM. Each reverse test opens the local delayed viewer, verifies decoded pixels, returns to the original player, realigns it, checks 1× playback and introduces a second discontinuity to test pause and resume.
