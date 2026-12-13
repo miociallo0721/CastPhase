@@ -167,3 +167,44 @@ for (let i = 0; i < 400; i++) {
   }
 }
 console.log("Independent mono noise rejected");
+// Four visual sources under a shared query. Duplicate queries and frozen
+// reference pixels must not re-confirm the previous lag.
+send({ reset: true });
+for (let t = 0; t < 112; t++) {
+  const v = Float32Array.from(
+    { length: 144 },
+    (_, i) => Math.sin((i + 1) * (t + 1) * 1.739) / 8.5,
+  );
+  for (const id of [1, 2, 3, 4])
+    send({ id, t, v: id === 1 && t >= 90 ? new Float32Array(144) : v });
+  if ([70, 89, 111].includes(t)) {
+    send({
+      ref: 1,
+      mode: "video",
+      tick: t,
+      request: t,
+      epoch: 5,
+      generation: 2,
+    });
+    const group = results.slice(-3);
+    assert.deepEqual(
+      group.map((x) => x.id),
+      [2, 3, 4],
+    );
+    assert(group.every((x) => x.epoch === 5 && x.request === t));
+    if (t === 89) assert(group.every((x) => x.stable && x.ms === 0));
+    if (t === 111) assert(group.every((x) => !x.stable && x.ms === undefined));
+  }
+}
+send({ drop: true, id: 3 });
+send({ ref: 1, mode: "video", tick: 111, request: 112 });
+assert.deepEqual(
+  results.slice(-2).map((x) => x.id),
+  [2, 4],
+);
+assert(results.slice(-2).every((x) => !x.stable));
+send({ reset: true });
+const count = results.length;
+send({ ref: 1, mode: "audio", tick: 112 });
+assert.equal(results.length, count);
+console.log("Four-source freeze, duplicate and release checks passed");

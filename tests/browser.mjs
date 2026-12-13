@@ -338,6 +338,15 @@ try {
         synced.correction.result === "verifying",
     );
 
+    const verified = await wait((d) =>
+      ["aligned", "partial"].includes(d.correction.result),
+    );
+    console.log(
+      "Reverified",
+      verified.correction.result,
+      verified.correction.residual,
+      Date.now() - startCorrection,
+    );
     await pic.evaluate(
       () => (document.querySelector("video").currentTime += 1.5),
     );
@@ -513,6 +522,11 @@ try {
     }
     if (process.env.INTERRUPT && visual) {
       const input = c.pages().find((p) => p.url().endsWith("/b"));
+      await panel.waitForFunction(
+        () =>
+          JSON.parse(document.querySelector("#diag").textContent)
+            .sessionHealth === "locked",
+      );
       await input.evaluate(() => (window.freeze = true));
       await panel.waitForFunction(
         () =>
@@ -522,6 +536,22 @@ try {
       const held = (await diag()).channels[1];
       await sleep(2000);
       assert.equal((await diag()).channels[1].target, held.target);
+      assert.equal((await diag()).sessionHealth, "holding");
+      await panel.click("[data-key=check]");
+      await panel.waitForFunction(
+        () =>
+          JSON.parse(document.querySelector("#diag").textContent).channels[1]
+            .check?.pending,
+      );
+      await panel.waitForFunction(
+        () =>
+          JSON.parse(document.querySelector("#diag").textContent).channels[1]
+            .check?.pending === false,
+      );
+      const stale = await diag();
+      assert.equal(stale.channels[1].check.residual, undefined);
+      assert.equal(stale.sessionHealth, "holding");
+      assert.equal(stale.channels[1].target, held.target);
       const resume = Date.now();
       await input.evaluate(() => (window.freeze = false));
       await panel.waitForFunction(

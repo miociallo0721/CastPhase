@@ -24,6 +24,31 @@ function notify() {
   const now = Date.now();
   correction.expire(now);
   const sources = Array.from(channels.values(), (c) => c.s);
+  // Wait for the worklet acknowledgement even if the native seek finished.
+  // A fresh, stable measurement can outlive the 50 ms crossfade.
+  if (
+    correction.verifying &&
+    ctx.state === "running" &&
+    !channels.get(ref)?.s.interrupted
+  ) {
+    for (const s of sources)
+      if (
+        s.id !== ref &&
+        s.stable &&
+        !s.interrupted &&
+        !s.conflict &&
+        s.ms != null &&
+        now - s.confirmedAt <= 3000
+      ) {
+        correction.observe(
+          s.id,
+          s.ms,
+          s.applied - (s.auto ? s.trim : 0),
+          !s.fading && Math.abs(s.target - s.applied) <= 1,
+          s.audio?.valid ? 80 : 150,
+        );
+      }
+  }
   const snapshot = sessionHealth(sources, {
     now,
     ref,
@@ -213,6 +238,8 @@ function runWorker() {
     if (ctx.state !== "running") return;
     if (d.watermarks?.some((t: number) => clock() - t > 150)) {
       s.stable = false;
+      s.ms = null;
+      s.audio = s.video = null;
       continuity.clearEvidence();
       return;
     }
@@ -255,13 +282,6 @@ function runWorker() {
       s.signed = continuity.value!;
       s.base = Math.max(0, s.signed);
       routeAll();
-      correction.observe(
-        s.id,
-        d.ms,
-        s.applied - (s.auto ? s.trim : 0),
-        !s.fading && Math.abs(s.target - s.applied) <= 1,
-        d.audio?.valid ? 80 : 150,
-      );
       if (
         !relay &&
         channels.size === 2 &&

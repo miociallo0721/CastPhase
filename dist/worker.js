@@ -327,8 +327,8 @@
               const hint = d.hints?.[id];
               const a2 = [r.a.last, b.a.last], v2 = [r, b].map((t) => [...t.v.keys()].at(-1) ?? -100);
               const fresh = (w, old) => w.every((n, i) => n > (old?.[i] ?? -1));
-              const audioFresh = fresh(a2, b.lastA) && Math.min(...a2) >= d.tick * 5 - 25;
-              const visualFresh = fresh(v2, b.lastV) && Math.min(...v2) >= d.tick - 5;
+              const audioFresh = fresh(a2, b.lastA) && Math.min(...a2) >= d.tick * 5 - 25 && Math.min(r.audioAt, b.audioAt) >= d.tick * 5 - 50;
+              const visualFresh = fresh(v2, b.lastV) && Math.min(...v2) >= d.tick - 5 && Math.min(r.motionAt, b.motionAt) >= d.tick * 5 - 50;
               if (audioFresh) b.lastA = a2;
               if (visualFresh) b.lastV = v2;
               const side = audioFresh && d.mode !== "video" && r.side && b.side && r.side.last === r.a.last && b.side.last === b.a.last ? estimate(r.side, b.side, hint / 20 || void 0) : void 0;
@@ -396,12 +396,13 @@
                 audio?.valid ? 20 : 110
               );
               if (!timing) b.line.points = [];
+              const useAudio = audio?.valid || !visual && d.mode !== "video";
               self.postMessage({
                 generation: d.generation,
                 request: d.request,
                 epoch: d.epoch,
-                watermarks: audio?.valid ? a2 : v2.map((t) => t * 5),
-                activity: audio?.valid ? [r.audioAt, b.audioAt] : [r.motionAt, b.motionAt],
+                watermarks: useAudio ? a2 : v2.map((t) => t * 5),
+                activity: useAudio ? [r.audioAt, b.audioAt] : [r.motionAt, b.motionAt],
                 id,
                 audio,
                 video,

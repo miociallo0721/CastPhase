@@ -593,6 +593,18 @@
         const now = Date.now();
         correction.expire(now);
         const sources = Array.from(channels.values(), (c) => c.s);
+        if (correction.verifying && ctx.state === "running" && !channels.get(ref)?.s.interrupted) {
+          for (const s of sources)
+            if (s.id !== ref && s.stable && !s.interrupted && !s.conflict && s.ms != null && now - s.confirmedAt <= 3e3) {
+              correction.observe(
+                s.id,
+                s.ms,
+                s.applied - (s.auto ? s.trim : 0),
+                !s.fading && Math.abs(s.target - s.applied) <= 1,
+                s.audio?.valid ? 80 : 150
+              );
+            }
+        }
         const snapshot = sessionHealth(sources, {
           now,
           ref,
@@ -753,6 +765,8 @@
           if (ctx.state !== "running") return;
           if (d.watermarks?.some((t) => clock() - t > 150)) {
             s.stable = false;
+            s.ms = null;
+            s.audio = s.video = null;
             continuity.clearEvidence();
             return;
           }
@@ -788,13 +802,6 @@
             s.signed = continuity.value;
             s.base = Math.max(0, s.signed);
             routeAll();
-            correction.observe(
-              s.id,
-              d.ms,
-              s.applied - (s.auto ? s.trim : 0),
-              !s.fading && Math.abs(s.target - s.applied) <= 1,
-              d.audio?.valid ? 80 : 150
-            );
             if (!relay && channels.size === 2 && s.auto && !d.conflict && Math.abs(d.ms - s.signed) <= 80)
               correction.consider(ref, d.id, s.signed);
           }

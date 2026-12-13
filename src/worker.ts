@@ -43,8 +43,13 @@ self.onmessage = ({ data: d }) => {
         // of language or speaking volume. Prefer it whenever it verifies.
         // Missing tracks must never repeatedly vote with an unchanged history.
         const audioFresh =
-          fresh(a, b.lastA) && Math.min(...a) >= d.tick * 5 - 25;
-        const visualFresh = fresh(v, b.lastV) && Math.min(...v) >= d.tick - 5;
+          fresh(a, b.lastA) &&
+          Math.min(...a) >= d.tick * 5 - 25 &&
+          Math.min(r.audioAt, b.audioAt) >= d.tick * 5 - 50;
+        const visualFresh =
+          fresh(v, b.lastV) &&
+          Math.min(...v) >= d.tick - 5 &&
+          Math.min(r.motionAt, b.motionAt) >= d.tick * 5 - 50;
         if (audioFresh) b.lastA = a;
         if (visualFresh) b.lastV = v;
         const side =
@@ -160,12 +165,15 @@ self.onmessage = ({ data: d }) => {
                 audio?.valid ? 20 : 110,
               );
         if (!timing) b.line.points = [];
+        // Invalid audio measurements still belong to the audio clock. Using
+        // a missing video timestamp here would hide the failed observation.
+        const useAudio = audio?.valid || (!visual && d.mode !== "video");
         self.postMessage({
           generation: d.generation,
           request: d.request,
           epoch: d.epoch,
-          watermarks: audio?.valid ? a : v.map((t) => t * 5),
-          activity: audio?.valid
+          watermarks: useAudio ? a : v.map((t) => t * 5),
+          activity: useAudio
             ? [r.audioAt, b.audioAt]
             : [r.motionAt, b.motionAt],
           id,
