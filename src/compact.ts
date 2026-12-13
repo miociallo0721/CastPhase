@@ -24,8 +24,7 @@ const speaker = icon("M3 9h4l5-4v14l-5-4H3zM16 9q3 3 0 6M19 6q6 6 0 12");
 export function compact(t: Translate, call: Send) {
   const header = document.querySelector("header")!,
     add = document.querySelector("[data-key=add]")!.parentElement!;
-  const consoleButton = header.querySelector("button")!,
-    language = el("language");
+  const language = el("language");
   header.insertAdjacentHTML(
     "beforeend",
     `<button id="prefsButton" aria-expanded="false" aria-controls="prefs" aria-label="${t("Settings|设置|設定")}">${settings}</button>`,
@@ -34,33 +33,174 @@ export function compact(t: Translate, call: Send) {
     "afterend",
     '<section hidden id="prefs"><div class="row"></div></section>',
   );
-  el("prefs").firstElementChild!.append(consoleButton, language);
+  el("prefs").firstElementChild!.append(t("Language|语言|言語"), language);
   el("prefs").append(document.querySelector("footer")!);
-  function toggle(button: string, panel: string) {
-    el(button).onclick = () => {
-      el(panel).hidden = !el(panel).hidden;
-      el(button).setAttribute("aria-expanded", String(!el(panel).hidden));
-    };
-  }
-  toggle("prefsButton", "prefs");
+  const main = document.querySelector("main")!;
+  add.id = "connect";
+  header.insertAdjacentHTML(
+    "afterend",
+    `<div id="subhead" hidden><button id="back" aria-label="${t("Back|返回|戻る")}">${icon("M15 5l-7 7 7 7")}</button><strong></strong></div>`,
+  );
   add.insertAdjacentHTML(
     "afterend",
     `<details id="optional"><summary>${t("Picture options|画面选项|映像オプション")}</summary><label><input type="checkbox" id="control">${t("Allow rewind, pause and 0.95–1.05× this session|本次允许回退、暂停和 0.95–1.05 倍速|今回は巻き戻し・一時停止・0.95〜1.05倍速を許可")}</label><label><input type="checkbox" id="hd">${t("Capture for delayed viewing|捕获画面供延迟窗口使用|遅延表示用に映像を取得")}</label><label id="qualityLabel" hidden>${t("Capture limit|捕获上限|取得上限")} <select id="quality"><option value="source">${t("Source|原画面|元映像")} · 4K 60</option><option value="hd">1080p 60</option><option value="economy">720p 30</option></select></label></details>
  <div id="quick" hidden>
- <div class="row"><strong id="health" role="status"></strong><i></i><button id="expand" aria-controls="syncDetails" aria-expanded="false">${t("Sync details|同步详情|同期の詳細")}${icon("M6 9l6 6 6-6")}</button></div>
- <section id="pair"><div>${screen}<div><small>${t("Picture|画面|映像")}</small><div id="picture"></div></div></div>
- <button id="swap" aria-label="${t("Swap sources|交换来源|入れ替え")}">${swap}</button>
- <div>${phones}<div><small id="count"></small><div id="voice"></div></div></div></section>
+ <div class="row"><strong id="health" role="status"></strong><i></i><button id="expand" aria-controls="syncDetails" aria-expanded="false">${t("Sync details|同步详情|同期の詳細")}${icon("M9 6l6 6-6 6")}</button></div>
+ <section id="pair"></section>
  <div id="routes">${["Commentary|仅解说|解説", "Mix|混合|ミックス", "Original|原声|原音"].map((s, i) => '<button data-route="' + ["replace", "mix", "monitor"][i] + '">' + t(s) + "</button>").join("")}</div>
  <label id="level">${speaker}<input type="range" id="master" min="0" max="100" aria-label="${t("Output volume|输出音量|出力音量")}"><span id="percent"></span></label>
  <div id="actions"><button data-key="reset">${refresh}${t("Resync|重新同步|再同期")}</button><button class="danger" data-key="stop">${icon("M6 6h12v12H6z")}${t("Stop|停止|停止")}</button></div></div>
  <div id="syncDetails" hidden></div>`,
   );
-  toggle("expand", "syncDetails");
+
   const hd = el("hd") as HTMLInputElement;
   hd.oninput = () => (el("qualityLabel").hidden = !hd.checked);
   (el("quality") as HTMLSelectElement).value = localStorage.quality || "source";
-  el("syncDetails").append(el("controls"), el("tracks"));
+  const details = el("syncDetails");
+  const choose = document.createElement("select");
+  choose.setAttribute("aria-label", t("Commentary|解说|解説"));
+  choose.onchange = (e) => {
+    e.stopPropagation();
+    selected = Number(choose.value);
+    paint();
+  };
+  details.append(choose, el("controls"), el("tracks"));
+  const pair = el("pair");
+  const titles = {
+    home: "",
+    sync: t("Sync details|同步详情|同期の詳細"),
+    source: t("Source|来源管理|入力管理"),
+    prefs: t("Settings|设置|設定"),
+  };
+  type Page = keyof typeof titles;
+  let page: Page = "home",
+    selected = 0,
+    anchor: HTMLElement | null = null,
+    scroll = 0;
+  let model: any,
+    key = "",
+    active: number | undefined;
+  void chrome.tabs
+    .query({ active: true, lastFocusedWindow: true })
+    .then(([tab]) => {
+      active = tab?.id;
+      if (model) paint();
+    });
+  function paint() {
+    const { sources, ref } = model;
+    const paired = sources.length > 1;
+    const home = page === "home";
+    main.dataset.page = page;
+    header.hidden = !home;
+    el("subhead").hidden = home;
+    el("subhead").querySelector("strong")!.textContent = titles[page];
+    el("prefs").hidden = page !== "prefs";
+    el("prefsButton").setAttribute("aria-expanded", String(page === "prefs"));
+    el("expand").setAttribute("aria-expanded", String(page === "sync"));
+    el("guide").hidden = !home || paired;
+    add.hidden = !home || sources.some((x: any) => x.id === active);
+    el("optional").hidden = !home || !!ref;
+    el("quick").hidden = !home || !ref;
+    el("sourcesMenu").hidden = !home;
+    if (!home) (el("sourcesMenu") as HTMLDetailsElement).open = false;
+    for (const child of el("quick").children)
+      if (child !== pair) (child as HTMLElement).hidden = !paired;
+    details.hidden = page !== "sync" && page !== "source";
+    el("controls").hidden = page !== "sync";
+    choose.hidden = page !== "sync" || sources.length < 3;
+    for (const card of details.querySelectorAll("article"))
+      card.hidden = Number(card.dataset.id) !== selected;
+  }
+  function open(next: Page, id = 0) {
+    if (!model) return;
+    if (page === "home") {
+      anchor = document.activeElement as HTMLElement;
+      scroll = window.scrollY;
+    }
+    page = next;
+    selected = id;
+    choose.value = String(id);
+    paint();
+    if (page === "home") {
+      details.querySelectorAll("details").forEach((x) => (x.open = false));
+      const target =
+        anchor?.isConnected && anchor.getClientRects().length
+          ? anchor
+          : el("prefsButton");
+      target.focus({ preventScroll: true });
+      window.scrollTo(0, scroll);
+    } else {
+      window.scrollTo(0, 0);
+      el("back").focus({ preventScroll: true });
+    }
+  }
+  el("back").onclick = () => open("home");
+  el("prefsButton").onclick = () => open("prefs");
+  el("expand").onclick = () =>
+    open("sync", model.sources.find((s: any) => s.id !== model.ref).id);
+  document.addEventListener("keydown", (e) => {
+    if (
+      e.key === "Escape" &&
+      page !== "home" &&
+      !e.defaultPrevented &&
+      !(e.target instanceof HTMLInputElement)
+    ) {
+      e.preventDefault();
+      open("home");
+    }
+  });
+  function updatePair(d: any, aux: any[]) {
+    model = d;
+    const identity = d.ref + ":" + d.sources.map((s: any) => s.instance).join();
+    if (key !== identity) {
+      key = identity;
+      pair.replaceChildren();
+      choose.replaceChildren();
+      if (page !== "home" && anchor?.dataset.id) anchor = null;
+      const ref = d.sources.find((s: any) => s.id === d.ref);
+      if (ref)
+        for (const [i, s] of [ref, ...aux].entries()) {
+          const row = document.createElement("button");
+          row.className = "sourceRow";
+          row.dataset.id = s.id;
+          const role = i
+            ? t("Commentary|解说|解説") + (aux.length > 1 ? " " + i : "")
+            : t("Picture|画面|映像");
+          row.innerHTML =
+            (i ? phones : screen) +
+            "<span><small>" +
+            role +
+            "</small><b></b></span>" +
+            icon("M9 6l6 6-6 6");
+          row.onclick = () => open("source", s.id);
+          pair.append(row);
+          if (i) choose.add(new Option("", String(s.id)));
+        }
+      if (aux.length === 1) {
+        const button = document.createElement("button");
+        button.id = "swap";
+        button.innerHTML = swap;
+        button.setAttribute("aria-label", t("Swap sources|交换来源|入れ替え"));
+        button.onclick = () => void call("ref", { id: aux[0].id });
+        pair.append(button);
+      }
+      if (
+        (page === "sync" && !aux.some((x) => x.id === selected)) ||
+        (page === "source" && !d.sources.some((x: any) => x.id === selected))
+      )
+        open("home");
+    }
+    if (page === "sync" && choose.value !== String(selected))
+      choose.value = String(selected);
+    for (const s of d.sources) {
+      const title = s.title || s.site;
+      const label = pair.querySelector('[data-id="' + s.id + '"] b')!;
+      if (label.textContent !== title) label.textContent = title;
+      const choice = choose.querySelector('option[value="' + s.id + '"]');
+      if (choice && choice.textContent !== title) choice.textContent = title;
+    }
+    paint();
+  }
   const slider = el("master") as HTMLInputElement;
   slider.oninput = () => {
     el("percent").textContent = slider.value + "%";
@@ -70,33 +210,15 @@ export function compact(t: Translate, call: Send) {
   routes.forEach(
     (b) => (b.onclick = () => void call("route", { value: b.dataset.route })),
   );
-  let paired = false;
   return (d: any) => {
     const aux = d.sources.filter((s: any) => s.id !== d.ref);
-    if (paired !== !!aux.length) {
-      paired = !!aux.length;
-      if (paired) el("syncDetails").prepend(add);
-      else el("optional").before(add);
-      el("syncDetails").hidden = paired;
-      el("expand").setAttribute("aria-expanded", "false");
-    }
-    if (!paired) el("syncDetails").hidden = false;
-    el("quick").hidden = !paired;
-    el("optional").hidden = !!d.ref;
-    if (d.ref) el("qualityLabel").hidden = true;
-    if (d.ref)
+    updatePair(d, aux);
+    if (d.ref) {
+      el("qualityLabel").hidden = true;
       for (const id of ["control", "hd"])
         (el(id) as HTMLInputElement).checked = false;
-    if (!paired) return;
-    const ref = d.sources.find((s: any) => s.id === d.ref);
-    el("picture").textContent = ref.title || ref.site;
-    el("voice").textContent = aux
-      .map((s: any) => s.title || s.site)
-      .join(" · ");
-    el("count").textContent =
-      t("Commentary|解说|解説") + (aux.length > 1 ? " × " + aux.length : "");
-    el("swap").hidden = aux.length > 1;
-    el("swap").onclick = () => void call("ref", { id: aux[0].id });
+    }
+    if (!aux.length) return;
     const [tone, label] = healthLabels[d.sessionHealth as Health];
     el("health").dataset.tone = tone;
     const msg =
@@ -144,6 +266,22 @@ export function recovery(t: Translate, call: Send) {
     `<section hidden id="recovery"><strong role="status"></strong><aside></aside><div class="row"></div></section>`,
   );
   const box = el("recovery");
+  const mainRow = box.querySelector(".row")!;
+  const more = document.createElement("details");
+  more.className = "methods";
+  more.innerHTML =
+    "<summary>" +
+    t("More options|其他方式|その他の方法") +
+    "</summary><div class='row'></div>";
+  if (!document.body.classList.contains("wide")) box.append(more);
+  const target = document.createElement("select");
+  target.setAttribute("aria-label", t("Align picture to|画面对齐到|同期対象"));
+  target.onchange = (e) => {
+    e.stopPropagation();
+    if (latest) render(latest);
+  };
+  mainRow.before(target);
+  let latest: any;
   const labels: Record<string, string> = {
     auto: "Adjust player|调整原播放器|プレーヤーを調整",
     probe: "Check player|检测播放器|確認",
@@ -159,15 +297,32 @@ export function recovery(t: Translate, call: Send) {
     button.dataset.action = k;
     button.textContent = t(labels[k]);
     if (k === "auto") button.className = "primary";
-    box.lastElementChild!.append(button);
+    const extra =
+      more.isConnected && ["pause", "slow", "probe", "control"].includes(k);
+    (extra ? more.lastElementChild! : mainRow).append(button);
     return button;
   });
-  return (d: any) => {
+  return render;
+  function render(d: any) {
+    latest = d;
     const ref = d.sources.find((s: any) => s.id === d.ref);
     const aux = d.sources.filter((s: any) => s.id !== d.ref);
-    const late = aux.find(
+    const candidates = aux.filter(
       (s: any) => s.confirmed && s.ms < -80 && s.auto && !s.conflict,
     );
+    const multiple = aux.length > 1;
+    const ids = candidates.map((s: any) => s.instance).join();
+    if (target.dataset.ids !== ids) {
+      target.dataset.ids = ids;
+      target.replaceChildren(
+        new Option(t("Choose commentary|选择要对齐的解说|解説を選択"), ""),
+      );
+      for (const s of candidates)
+        target.add(new Option(s.title || s.site, String(s.id)));
+    }
+    const late = multiple
+      ? candidates.find((x: any) => x.id === Number(target.value))
+      : candidates[0];
     const c = d.correction ?? { phase: "idle" },
       v = d.viewer;
     const busy = ["checking", "pause", "slow", "seek", "verify"].includes(
@@ -177,7 +332,7 @@ export function recovery(t: Translate, call: Send) {
     box.hidden =
       !ref ||
       !(
-        late ||
+        candidates.length ||
         busy ||
         c.result === "verifying" ||
         c.result === "partial" ||
@@ -189,6 +344,12 @@ export function recovery(t: Translate, call: Send) {
         !["idle", "done", "ready"].includes(c.phase)
       );
     if (box.hidden) return;
+    target.hidden =
+      !multiple ||
+      !candidates.length ||
+      busy ||
+      !!v ||
+      c.result === "verifying";
     const show = new Set<string>();
     if (v) show.add("endViewer");
     else if (enabled || busy || c.phase !== "idle") show.add("cancel");
@@ -201,6 +362,8 @@ export function recovery(t: Translate, call: Send) {
       if (!enabled && aux.length === 1) show.add("control");
       if (!ref.hd || ref.signal === "visible") show.add("viewer");
     }
+    more.hidden = !show.has("pause");
+    if (more.hidden) more.open = false;
     for (const button of buttons) {
       const k = button.dataset.action!;
       button.hidden = !show.has(k);
@@ -245,19 +408,23 @@ export function recovery(t: Translate, call: Send) {
             ? t("Auto picture control on|画面自动调整已开启|映像の自動調整オン")
             : t("Picture control|画面控制|映像の調整");
     box.querySelector("aside")!.textContent = [
-      v?.playing && d.sessionHealth === "holding"
+      !target.hidden
         ? t(
-            "Playback continues. Waiting for shared sound or motion.|画面继续播放，等待共同背景声或画面变化。|再生中。共通の音声や動きを待っています。",
+            "Moving the picture affects all tracks.|调整画面将影响所有音轨。|映像の調整は全入力に影響します。",
           )
-        : v?.playing && d.sessionHealth === "locked"
+        : v?.playing && d.sessionHealth === "holding"
           ? t(
-              "In sync in the delayed window|延迟窗口已同步|遅延ウィンドウで同期済み",
+              "Playback continues. Waiting for shared sound or motion.|画面继续播放，等待共同背景声或画面变化。|再生中。共通の音声や動きを待っています。",
             )
-          : late && !busy && !v
+          : v?.playing && d.sessionHealth === "locked"
             ? t(
-                "Adjust the original player or watch buffered video in a separate window.|优先调整原播放器。无法回退时，可在独立窗口缓存并观看画面。|元のプレーヤーを調整するか、別ウィンドウで遅延映像を視聴できます。",
+                "In sync in the delayed window|延迟窗口已同步|遅延ウィンドウで同期済み",
               )
-            : "",
+            : late && !busy && !v
+              ? t(
+                  "Adjust the original player or watch buffered video in a separate window.|优先调整原播放器。无法回退时，可在独立窗口缓存并观看画面。|元のプレーヤーを調整するか、別ウィンドウで遅延映像を視聴できます。",
+                )
+              : "",
       c.result === "partial"
         ? t(
             "Extra rewind compensated with audio|已用音频延迟补偿额外回退|音声遅延で補正済み",
@@ -296,5 +463,5 @@ export function recovery(t: Translate, call: Send) {
     ]
       .filter(Boolean)
       .join(" · ");
-  };
+  }
 }

@@ -705,8 +705,7 @@ body:not(.wide) #guide h2 {
 #expand,
 #actions button,
 #swap,
-#level,
-#pair > div {
+#level {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -740,36 +739,6 @@ body:not(.wide) #guide h2 {
   position: relative;
   padding: 0 14px;
   margin: 10px 0 16px;
-}
-#pair > div {
-  gap: 12px;
-  padding: 12px 30px 12px 0;
-  line-height: 1.65;
-  font-size: 13px;
-  font-weight: 550;
-}
-#pair > div + button + div {
-  border-top: 1px solid var(--border);
-}
-#pair > div > div {
-  min-width: 0;
-}
-#pair > div > svg {
-  width: 21px;
-  height: 21px;
-  flex: none;
-}
-#pair > div:first-child :is(svg, small) {
-  color: var(--secondary-text);
-}
-#pair > div:last-child :is(svg, small) {
-  color: var(--accent-text);
-}
-#picture,
-#voice {
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  overflow: hidden;
 }
 #swap {
   position: absolute;
@@ -921,4 +890,183 @@ dialog select {
 }
 dialog button {
   margin: 8px 8px 0 0;
+}
+
+/* Compact navigation. The same channel node owns the source and timing controls. */
+#subhead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 15px;
+}
+#back {
+  display: grid;
+  place-items: center;
+  min-height: 30px;
+}
+#pair:empty,
+main[data-page="home"] #tracks,
+main[data-page]:not([data-page="home"]) #recovery,
+main[data-page] #controls nav > :not(#mode),
+main[data-page="source"]
+  :is(.fine, article p, article aside, article .row:has(output)),
+main[data-page="sync"]
+  article
+  :is(
+    .gain,
+    .visit,
+    meter,
+    em,
+    small:not(.scale small),
+    [data-key="remove"],
+    [data-key="ref"]
+  ),
+main[data-page="sync"] article > aside {
+  display: none;
+}
+#pair {
+  padding: 3px;
+}
+#pair .sourceRow {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 12px;
+  width: 100%;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  padding: 10px;
+  line-height: 1.55;
+}
+#pair .sourceRow + .sourceRow {
+  border-top: 1px solid var(--border-subtle);
+}
+#pair .sourceRow:hover {
+  background: var(--surface-hover);
+}
+#pair .sourceRow span {
+  flex: 1;
+  min-width: 0;
+}
+#pair .sourceRow b {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font: 550 13px/1.55 system-ui;
+  letter-spacing: normal;
+  color: var(--foreground);
+}
+#pair .sourceRow :is(svg, small) {
+  color: var(--accent-text);
+}
+#pair .sourceRow:first-child :is(svg, small) {
+  color: var(--secondary-text);
+}
+#pair .sourceRow svg:last-child {
+  color: var(--foreground-muted);
+  width: 15px;
+}
+#pair:has(#swap) .sourceRow {
+  width: calc(100% - 44px);
+}
+#syncDetails > select {
+  width: 100%;
+  margin-bottom: 8px;
+}
+#controls:has(#verification:not([hidden])) #verification {
+  margin-top: 8px;
+}
+main[data-page="sync"] #controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+main[data-page="sync"] #verification small {
+  max-width: 170px;
+}
+.fine {
+  padding: 10px 0 0;
+  margin: 12px 0 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+}
+.fine summary {
+  font-weight: 550;
+}
+#syncDetails .fine .row:has(.align) {
+  border: 0;
+  padding: 0;
+}
+.visit {
+  margin-top: 12px;
+  width: 100%;
+}
+#health {
+  white-space: normal;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #quick:not([hidden]),
+  #prefs:not([hidden]),
+  #syncDetails:not([hidden]) {
+    animation: enter 180ms ease-out;
+  }
+  @keyframes enter {
+    from {
+      transform: translateX(6px);
+      opacity: 0.6;
+    }
+    to {
+      transform: none;
+      opacity: 1;
+    }
+  }
+}
+
+#prefs #status,
+main[data-page="source"] .timing,
+main[data-page="sync"] article :is(p, output) {
+  display: none;
+}
+.timing {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+  margin: 12px 0;
+  font-size: 13px;
+}
+.timing dt {
+  color: var(--foreground-muted);
+}
+.timing dd {
+  text-align: right;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+#connect {
+  margin: 10px 0;
+}
+.methods {
+  padding: 5px 0 0;
+  border: 0;
+  margin: 4px 0 0;
+  background: transparent;
+}
+#recovery select {
+  width: 100%;
+  margin-bottom: 8px;
+}
+#syncDetails .gain {
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+  margin-top: 12px;
+}
+main[data-page="source"] article strong,
+main[data-page="sync"] article .row:has(output) {
+  display: none;
 }

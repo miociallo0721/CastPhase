@@ -163,9 +163,13 @@ try {
       ? null
       : c.pages().find((p) => p.url() === base);
     if (popup) {
-      if (name === "c") await popup.click("#expand");
+      if (reverse && !onDemand && name === "a") {
+        await popup.click("#optional summary");
+        await popup.check("#hd");
+      }
       await popup.click("[data-key=add]");
     } else {
+      key("Tab");
       key("Tab");
       key("Tab");
       if (reverse && !onDemand && name === "a") {
@@ -178,9 +182,7 @@ try {
         for (let i = 0; i < 4; i++) key("shift+Tab");
       }
       if (name === "c") {
-        key("Return");
-        assert(Number.isInteger(addSteps) && addSteps > 0);
-        for (let i = 0; i < addSteps; i++) key("Tab");
+        assert.equal(addSteps, 3);
       }
       key("Return");
     }
@@ -377,6 +379,84 @@ try {
     assert(!(await pic.evaluate(() => document.querySelector("video").paused)));
     await send("stop");
     console.log("REVERSE PASS");
+  } else if (process.env.ADAPTIVE) {
+    // Exercise a known tap with real tab audio independently of DSP lock time.
+    await connect("a");
+    await connect("b");
+    await panel.bringToFront();
+    const diag = async () =>
+      JSON.parse(await panel.locator("#diag").textContent());
+    const aux = panel.locator("article").last();
+    await aux.locator("[data-key=auto]").click();
+    await aux.locator("[data-key=trim]").fill("310");
+    await aux.locator("[data-key=trim]").press("Tab");
+    await panel.waitForFunction(() =>
+      JSON.parse(document.querySelector("#diag").textContent).channels.every(
+        (s) => s.pages >= 31,
+      ),
+    );
+    assert.equal((await diag()).channels[1].applied, 310);
+    const view = await c.newPage();
+    await view.goto(base);
+    await view.locator(".sourceRow").last().click();
+    await view
+      .locator("main")
+      .screenshot({ path: "artifacts/screenshots/source.png" });
+    await view.click("#back");
+    await view.click("#expand");
+    assert(!(await view.locator(".ruler").isVisible()));
+    await view
+      .locator("main")
+      .screenshot({ path: "artifacts/screenshots/sync.png" });
+    await view.click(".fine summary");
+    await view
+      .locator("main")
+      .screenshot({ path: "artifacts/screenshots/trim.png" });
+    await view.close();
+    await panel.bringToFront();
+
+    const initial = await diag();
+    await panel.waitForFunction(
+      () => {
+        const d = JSON.parse(document.querySelector("#diag").textContent);
+        return d.channels[0].pages === 6 && d.channels[1].pages === 11;
+      },
+      undefined,
+      { timeout: 45000 },
+    );
+    const reduced = await diag();
+    assert(reduced.ringMiB < initial.ringMiB);
+    assert.equal(reduced.channels[1].applied, 310);
+    await aux.locator("[data-key=trim]").fill("15000");
+    await aux.locator("[data-key=trim]").press("Tab");
+    await panel.waitForFunction(
+      () =>
+        JSON.parse(document.querySelector("#diag").textContent)
+          .sessionHealth === "buffering",
+    );
+    assert.equal((await diag()).channels[1].applied, 310);
+    await panel.waitForFunction(
+      () =>
+        JSON.parse(document.querySelector("#diag").textContent).channels[1]
+          .applied === 15000,
+    );
+    console.log(
+      "Adaptive MiB",
+      initial.ringMiB,
+      reduced.ringMiB,
+      (await diag()).ringMiB,
+    );
+    await aux.locator("[data-key=trim]").fill("310");
+    await aux.locator("[data-key=trim]").press("Tab");
+
+    await panel.waitForFunction(
+      () =>
+        JSON.parse(document.querySelector("#diag").textContent).channels[1]
+          .applied === 310,
+    );
+    await panel.locator("[data-key=stop]").click();
+    await panel.waitForFunction(() => !document.querySelector("article"));
+    console.log("ADAPTIVE PASS");
   } else if (process.env.AUDIT) {
     const { audit } = await import("./appearance.mjs");
     await audit({ c, panel, base, connect });
@@ -408,7 +488,7 @@ try {
       await ui
         .locator("main")
         .screenshot({ path: "artifacts/screenshots/settings.png" });
-      await ui.click("#prefsButton");
+      await ui.click("#back");
       await ui.locator("[data-route=mix]").click();
       await ui.waitForSelector("[data-route=mix][aria-pressed=true]");
       await ui.locator("#master").focus();
@@ -435,8 +515,9 @@ try {
       await panel.selectOption("#theme", "dark");
       await panel.locator("input[value=signature]").check();
       await ui.click("#expand");
+      await ui.click(".fine summary");
       await ui.locator(".ruler").waitFor();
-      await ui.click("#expand");
+      await ui.click("#back");
       await ui.click("#prefsButton");
       await ui.selectOption("#language", "0");
       await ui.waitForSelector("#quick");
@@ -636,7 +717,24 @@ try {
       await popupPage
         .locator("main")
         .screenshot({ path: "artifacts/screenshots/popup.png" });
+      await popupPage.click(".sourceRow:nth-child(2)");
+      await popupPage.locator(".gain:visible").waitFor();
+      await popupPage
+        .locator("main")
+        .screenshot({ path: "artifacts/screenshots/source.png" });
+      assert(!(await popupPage.locator("#quick").isVisible()));
+      await popupPage.keyboard.press("Escape");
+      assert(
+        await popupPage
+          .locator(".sourceRow:nth-child(2)")
+          .evaluate((x) => x === document.activeElement),
+      );
       await popupPage.click("#expand");
+      assert(!(await popupPage.locator(".ruler").isVisible()));
+      await popupPage
+        .locator("main")
+        .screenshot({ path: "artifacts/screenshots/sync.png" });
+      await popupPage.click(".fine summary");
       const control = popupPage.locator(".ruler");
       const input = popupPage.locator(".adjust input");
       await popupPage.locator("[data-key=auto]").click();
@@ -729,6 +827,7 @@ try {
       await popupPage.locator("[data-key=auto]").click();
       await popupPage.locator("[data-key=auto][aria-pressed=true]").waitFor();
       console.log("Timing controls passed");
+      await popupPage.click("#back");
       await popupPage.click("#prefsButton");
       await popupPage.selectOption("#language", "1");
       await popupPage.getByText("控制台").waitFor({ state: "attached" });

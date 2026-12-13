@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [reverse, on-demand, visual-reverse, check-hold, controls, appearance]
+        scenario: [reverse, on-demand, visual-reverse, check-hold, controls, adaptive, appearance]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -47,6 +47,7 @@ jobs:
             visual-reverse) export REVERSE=1 VISUAL=1 ;;
             check-hold) export VISUAL=1 PLUS=1 INTERRUPT=1 ;;
             controls) export CLOCKED=1 ;;
+            adaptive) export ADAPTIVE=1 ;;
             appearance) export AUDIT=1 ;;
           esac
           xvfb-run -a -s '-screen 0 1500x1000x24' npm run browser

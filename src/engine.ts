@@ -115,6 +115,8 @@ type Channel = {
   video?: HTMLVideoElement;
   older?: Float32Array;
   previous?: Float32Array;
+  settledSince?: number;
+  lastResize?: number;
 };
 const channels = new Map<number, Channel>(),
   events: string[] = [];
@@ -410,6 +412,7 @@ async function add(d: any) {
       target: 0,
       applied: 0,
       available: 0,
+      pages: 6,
       history: [],
       crop: 10,
       gaps: 0,
@@ -544,6 +547,38 @@ setInterval(() => {
         reset(true);
       }
     });
+  // Allocate outside the render thread. Transfer at most one page per
+  // source per tick, several seconds ahead of the write head.
+  for (const c of channels.values()) {
+    const { s, line } = c;
+    const settled =
+      health === "locked" ||
+      (health === "manual" &&
+        (s.id === ref || s.condition === "manual" || s.condition === "locked"));
+    if (!settled) c.settledSince = undefined;
+    else c.settledSince ??= now;
+    if (now - (c.lastResize ?? 0) < 200) continue;
+    const demand = Math.ceil(Math.max(s.applied, s.target) / 1000);
+    const stable = c.settledSince != null && now - c.settledSince >= 30000;
+    const keep = Math.min(
+      181,
+      stable
+        ? s.id === ref
+          ? demand + 6
+          : Math.ceil((demand + 7) / 5) * 5 + 1
+        : channels.size === 1
+          ? 31
+          : Math.max(31, Math.ceil(s.available) + 5),
+    );
+    if (s.pages < keep) {
+      const page = new Float32Array(ctx.sampleRate * 2);
+      line.port.postMessage({ page }, [page.buffer]);
+      c.lastResize = now;
+    } else if (stable && s.pages > keep) {
+      line.port.postMessage({ keep });
+      c.lastResize = now;
+    }
+  }
   const visualTick = Math.round(ctx.currentTime * 10);
   for (const c of channels.values()) {
     const { video: v, s } = c;
@@ -869,7 +904,11 @@ async function command(d: any) {
     generation,
     epoch,
     request,
-    ringMiB: (channels.size * 181 * 48000 * 8) / 1048576,
+    ringMiB:
+      Array.from(channels.values()).reduce(
+        (n, c) => n + c.s.pages * 48000 * 8,
+        0,
+      ) / 1048576,
     highLoad: cost > 850 || Date.now() < splitUntil || channels.size >= 4,
     masterVolume,
     correction: correction.status,

@@ -33,6 +33,8 @@ const line = new Processor(),
     [new Float32Array(128).fill(0.05), new Float32Array(128).fill(0.12)],
   ],
   output = [[new Float32Array(128), new Float32Array(128)]];
+for (let i = 6; i < 181; i++)
+  line.port.onmessage({ data: { page: new Float32Array(96000) } });
 const seconds = Number(process.env.SECONDS_TO_RUN || 10800);
 for (let i = 0; i < seconds * 375; i++) {
   if (i % 22500 === 0)

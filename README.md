@@ -25,6 +25,8 @@ Close the popup and keep watching. Choose **Mix** to hear both feeds, **Original
 
 <br clear="both">
 
+**Sync details** shows applied delay, estimated residual, trim and available playback history. The audio buffer shrinks after 30 seconds of stable playback. If a larger delay later needs more history, the current sound continues until the buffer fills. Auto keeps tracking while you fine-tune.
+
 ## If the timing feels off
 
 | What you notice | What to do |
@@ -34,9 +36,14 @@ Close the popup and keep watching. Choose **Mix** to hear both feeds, **Original
 | The player cannot rewind | Choose **Buffer video**. In the new window select **Select picture tab** and share the original picture tab only. Watch there after buffering and verification. Close it to return to live video. |
 | Matching takes a long time | Check that both feeds carry the same event sound. With different soundtracks, reconnect both with **Include video** and try **Visual** if they show the same footage. |
 | The last delay is held | A break, replay or stalled input can interrupt matching. **Check sync** requests fresh evidence. Use **Resync** after a jump. |
-| A small offset remains | Open **Sync details**. Use the arrow keys for 10 ms steps, Shift + arrow for 1 ms, or enter `+100ms` or `0.750s`. Home resets the adjustment. |
+| A small offset remains | Open **Sync details → Fine adjustment**. Use the arrow keys for 10 ms steps, Shift + arrow for 1 ms, or enter `+100ms` or `0.750s`. Home resets the adjustment. |
 
-For more than two feeds, expand **Sync details** to add a source. Open **Settings → Console** for individual gains, mute, solo, pan, mono and saved mixes. You can switch between Signature, Studio and Future in light or dark mode.
+Click a source to adjust gain, mute, solo or disconnect it. To add another commentary, open CastPhase on that tab and choose **Add this commentary**. **Console** opens advanced mixing and saved mixes. You can switch between Signature, Studio and Future in light or dark mode.
+
+<details><summary>Source controls and sync details</summary>
+
+<img width="310" src="assets/source.png" alt="Source"> <img width="310" src="assets/sync-details.png" alt="Sync details">
+</details>
 
 <details>
 <summary>View the mixer and all six color combinations</summary>

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Scale stereo playback history with the active delay and display actual available history.
+- Separate source controls, sync details and preferences in the popup. Keep fine adjustment collapsed and add new commentary directly from its tab.
+
 - Open a buffered picture window after audio pairing, with explicit tab sharing.
 - Verify alignment after the first frame, grow the buffer on repeated shortfalls and reduce status flicker during brief gaps.
 

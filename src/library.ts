@@ -208,7 +208,7 @@ export function devices(t: Text, footer: Element) {
   box.id = "sourcesMenu";
   box.innerHTML =
     "<summary>" +
-    t("Playing tabs|正在播放的标签页|再生中のタブ") +
+    t("Switch tabs|切换到其他标签页|タブを切り替え") +
     "</summary><p>" +
     t(
       "Switch tabs, then open CastPhase there to connect.|切换到目标标签页后，打开扩展授权连接。|移動先で拡張を開いて接続します。",

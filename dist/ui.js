@@ -193,7 +193,7 @@
   function devices(t, footer) {
     const box = document.createElement("details");
     box.id = "sourcesMenu";
-    box.innerHTML = "<summary>" + t("Playing tabs|\u6B63\u5728\u64AD\u653E\u7684\u6807\u7B7E\u9875|\u518D\u751F\u4E2D\u306E\u30BF\u30D6") + "</summary><p>" + t(
+    box.innerHTML = "<summary>" + t("Switch tabs|\u5207\u6362\u5230\u5176\u4ED6\u6807\u7B7E\u9875|\u30BF\u30D6\u3092\u5207\u308A\u66FF\u3048") + "</summary><p>" + t(
       "Switch tabs, then open CastPhase there to connect.|\u5207\u6362\u5230\u76EE\u6807\u6807\u7B7E\u9875\u540E\uFF0C\u6253\u5F00\u6269\u5C55\u6388\u6743\u8FDE\u63A5\u3002|\u79FB\u52D5\u5148\u3067\u62E1\u5F35\u3092\u958B\u3044\u3066\u63A5\u7D9A\u3057\u307E\u3059\u3002"
     ) + '</p><div></div><button type="button"></button>';
     footer.before(box);
@@ -278,7 +278,7 @@
   }
   function compact(t, call) {
     const header = document.querySelector("header"), add = document.querySelector("[data-key=add]").parentElement;
-    const consoleButton = header.querySelector("button"), language = el("language");
+    const language = el("language");
     header.insertAdjacentHTML(
       "beforeend",
       `<button id="prefsButton" aria-expanded="false" aria-controls="prefs" aria-label="${t("Settings|\u8BBE\u7F6E|\u8A2D\u5B9A")}">${settings}</button>`
@@ -287,33 +287,146 @@
       "afterend",
       '<section hidden id="prefs"><div class="row"></div></section>'
     );
-    el("prefs").firstElementChild.append(consoleButton, language);
+    el("prefs").firstElementChild.append(t("Language|\u8BED\u8A00|\u8A00\u8A9E"), language);
     el("prefs").append(document.querySelector("footer"));
-    function toggle(button, panel) {
-      el(button).onclick = () => {
-        el(panel).hidden = !el(panel).hidden;
-        el(button).setAttribute("aria-expanded", String(!el(panel).hidden));
-      };
-    }
-    toggle("prefsButton", "prefs");
+    const main = document.querySelector("main");
+    add.id = "connect";
+    header.insertAdjacentHTML(
+      "afterend",
+      `<div id="subhead" hidden><button id="back" aria-label="${t("Back|\u8FD4\u56DE|\u623B\u308B")}">${icon("M15 5l-7 7 7 7")}</button><strong></strong></div>`
+    );
     add.insertAdjacentHTML(
       "afterend",
       `<details id="optional"><summary>${t("Picture options|\u753B\u9762\u9009\u9879|\u6620\u50CF\u30AA\u30D7\u30B7\u30E7\u30F3")}</summary><label><input type="checkbox" id="control">${t("Allow rewind, pause and 0.95\u20131.05\xD7 this session|\u672C\u6B21\u5141\u8BB8\u56DE\u9000\u3001\u6682\u505C\u548C 0.95\u20131.05 \u500D\u901F|\u4ECA\u56DE\u306F\u5DFB\u304D\u623B\u3057\u30FB\u4E00\u6642\u505C\u6B62\u30FB0.95\u301C1.05\u500D\u901F\u3092\u8A31\u53EF")}</label><label><input type="checkbox" id="hd">${t("Capture for delayed viewing|\u6355\u83B7\u753B\u9762\u4F9B\u5EF6\u8FDF\u7A97\u53E3\u4F7F\u7528|\u9045\u5EF6\u8868\u793A\u7528\u306B\u6620\u50CF\u3092\u53D6\u5F97")}</label><label id="qualityLabel" hidden>${t("Capture limit|\u6355\u83B7\u4E0A\u9650|\u53D6\u5F97\u4E0A\u9650")} <select id="quality"><option value="source">${t("Source|\u539F\u753B\u9762|\u5143\u6620\u50CF")} \xB7 4K 60</option><option value="hd">1080p 60</option><option value="economy">720p 30</option></select></label></details>
  <div id="quick" hidden>
- <div class="row"><strong id="health" role="status"></strong><i></i><button id="expand" aria-controls="syncDetails" aria-expanded="false">${t("Sync details|\u540C\u6B65\u8BE6\u60C5|\u540C\u671F\u306E\u8A73\u7D30")}${icon("M6 9l6 6 6-6")}</button></div>
- <section id="pair"><div>${screen}<div><small>${t("Picture|\u753B\u9762|\u6620\u50CF")}</small><div id="picture"></div></div></div>
- <button id="swap" aria-label="${t("Swap sources|\u4EA4\u6362\u6765\u6E90|\u5165\u308C\u66FF\u3048")}">${swap}</button>
- <div>${phones}<div><small id="count"></small><div id="voice"></div></div></div></section>
+ <div class="row"><strong id="health" role="status"></strong><i></i><button id="expand" aria-controls="syncDetails" aria-expanded="false">${t("Sync details|\u540C\u6B65\u8BE6\u60C5|\u540C\u671F\u306E\u8A73\u7D30")}${icon("M9 6l6 6-6 6")}</button></div>
+ <section id="pair"></section>
  <div id="routes">${["Commentary|\u4EC5\u89E3\u8BF4|\u89E3\u8AAC", "Mix|\u6DF7\u5408|\u30DF\u30C3\u30AF\u30B9", "Original|\u539F\u58F0|\u539F\u97F3"].map((s, i) => '<button data-route="' + ["replace", "mix", "monitor"][i] + '">' + t(s) + "</button>").join("")}</div>
  <label id="level">${speaker}<input type="range" id="master" min="0" max="100" aria-label="${t("Output volume|\u8F93\u51FA\u97F3\u91CF|\u51FA\u529B\u97F3\u91CF")}"><span id="percent"></span></label>
  <div id="actions"><button data-key="reset">${refresh}${t("Resync|\u91CD\u65B0\u540C\u6B65|\u518D\u540C\u671F")}</button><button class="danger" data-key="stop">${icon("M6 6h12v12H6z")}${t("Stop|\u505C\u6B62|\u505C\u6B62")}</button></div></div>
  <div id="syncDetails" hidden></div>`
     );
-    toggle("expand", "syncDetails");
     const hd = el("hd");
     hd.oninput = () => el("qualityLabel").hidden = !hd.checked;
     el("quality").value = localStorage.quality || "source";
-    el("syncDetails").append(el("controls"), el("tracks"));
+    const details = el("syncDetails");
+    const choose = document.createElement("select");
+    choose.setAttribute("aria-label", t("Commentary|\u89E3\u8BF4|\u89E3\u8AAC"));
+    choose.onchange = (e) => {
+      e.stopPropagation();
+      selected = Number(choose.value);
+      paint();
+    };
+    details.append(choose, el("controls"), el("tracks"));
+    const pair = el("pair");
+    const titles = {
+      home: "",
+      sync: t("Sync details|\u540C\u6B65\u8BE6\u60C5|\u540C\u671F\u306E\u8A73\u7D30"),
+      source: t("Source|\u6765\u6E90\u7BA1\u7406|\u5165\u529B\u7BA1\u7406"),
+      prefs: t("Settings|\u8BBE\u7F6E|\u8A2D\u5B9A")
+    };
+    let page = "home", selected = 0, anchor = null, scroll = 0;
+    let model, key2 = "", active;
+    void chrome.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => {
+      active = tab?.id;
+      if (model) paint();
+    });
+    function paint() {
+      const { sources, ref } = model;
+      const paired = sources.length > 1;
+      const home = page === "home";
+      main.dataset.page = page;
+      header.hidden = !home;
+      el("subhead").hidden = home;
+      el("subhead").querySelector("strong").textContent = titles[page];
+      el("prefs").hidden = page !== "prefs";
+      el("prefsButton").setAttribute("aria-expanded", String(page === "prefs"));
+      el("expand").setAttribute("aria-expanded", String(page === "sync"));
+      el("guide").hidden = !home || paired;
+      add.hidden = !home || sources.some((x) => x.id === active);
+      el("optional").hidden = !home || !!ref;
+      el("quick").hidden = !home || !ref;
+      el("sourcesMenu").hidden = !home;
+      if (!home) el("sourcesMenu").open = false;
+      for (const child of el("quick").children)
+        if (child !== pair) child.hidden = !paired;
+      details.hidden = page !== "sync" && page !== "source";
+      el("controls").hidden = page !== "sync";
+      choose.hidden = page !== "sync" || sources.length < 3;
+      for (const card of details.querySelectorAll("article"))
+        card.hidden = Number(card.dataset.id) !== selected;
+    }
+    function open(next, id = 0) {
+      if (!model) return;
+      if (page === "home") {
+        anchor = document.activeElement;
+        scroll = window.scrollY;
+      }
+      page = next;
+      selected = id;
+      choose.value = String(id);
+      paint();
+      if (page === "home") {
+        details.querySelectorAll("details").forEach((x) => x.open = false);
+        const target = anchor?.isConnected && anchor.getClientRects().length ? anchor : el("prefsButton");
+        target.focus({ preventScroll: true });
+        window.scrollTo(0, scroll);
+      } else {
+        window.scrollTo(0, 0);
+        el("back").focus({ preventScroll: true });
+      }
+    }
+    el("back").onclick = () => open("home");
+    el("prefsButton").onclick = () => open("prefs");
+    el("expand").onclick = () => open("sync", model.sources.find((s) => s.id !== model.ref).id);
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && page !== "home" && !e.defaultPrevented && !(e.target instanceof HTMLInputElement)) {
+        e.preventDefault();
+        open("home");
+      }
+    });
+    function updatePair(d, aux) {
+      model = d;
+      const identity = d.ref + ":" + d.sources.map((s) => s.instance).join();
+      if (key2 !== identity) {
+        key2 = identity;
+        pair.replaceChildren();
+        choose.replaceChildren();
+        if (page !== "home" && anchor?.dataset.id) anchor = null;
+        const ref = d.sources.find((s) => s.id === d.ref);
+        if (ref)
+          for (const [i, s] of [ref, ...aux].entries()) {
+            const row = document.createElement("button");
+            row.className = "sourceRow";
+            row.dataset.id = s.id;
+            const role = i ? t("Commentary|\u89E3\u8BF4|\u89E3\u8AAC") + (aux.length > 1 ? " " + i : "") : t("Picture|\u753B\u9762|\u6620\u50CF");
+            row.innerHTML = (i ? phones : screen) + "<span><small>" + role + "</small><b></b></span>" + icon("M9 6l6 6-6 6");
+            row.onclick = () => open("source", s.id);
+            pair.append(row);
+            if (i) choose.add(new Option("", String(s.id)));
+          }
+        if (aux.length === 1) {
+          const button = document.createElement("button");
+          button.id = "swap";
+          button.innerHTML = swap;
+          button.setAttribute("aria-label", t("Swap sources|\u4EA4\u6362\u6765\u6E90|\u5165\u308C\u66FF\u3048"));
+          button.onclick = () => void call("ref", { id: aux[0].id });
+          pair.append(button);
+        }
+        if (page === "sync" && !aux.some((x) => x.id === selected) || page === "source" && !d.sources.some((x) => x.id === selected))
+          open("home");
+      }
+      if (page === "sync" && choose.value !== String(selected))
+        choose.value = String(selected);
+      for (const s of d.sources) {
+        const title = s.title || s.site;
+        const label = pair.querySelector('[data-id="' + s.id + '"] b');
+        if (label.textContent !== title) label.textContent = title;
+        const choice = choose.querySelector('option[value="' + s.id + '"]');
+        if (choice && choice.textContent !== title) choice.textContent = title;
+      }
+      paint();
+    }
     const slider = el("master");
     slider.oninput = () => {
       el("percent").textContent = slider.value + "%";
@@ -323,30 +436,15 @@
     routes.forEach(
       (b) => b.onclick = () => void call("route", { value: b.dataset.route })
     );
-    let paired = false;
     return (d) => {
       const aux = d.sources.filter((s) => s.id !== d.ref);
-      if (paired !== !!aux.length) {
-        paired = !!aux.length;
-        if (paired) el("syncDetails").prepend(add);
-        else el("optional").before(add);
-        el("syncDetails").hidden = paired;
-        el("expand").setAttribute("aria-expanded", "false");
-      }
-      if (!paired) el("syncDetails").hidden = false;
-      el("quick").hidden = !paired;
-      el("optional").hidden = !!d.ref;
-      if (d.ref) el("qualityLabel").hidden = true;
-      if (d.ref)
+      updatePair(d, aux);
+      if (d.ref) {
+        el("qualityLabel").hidden = true;
         for (const id of ["control", "hd"])
           el(id).checked = false;
-      if (!paired) return;
-      const ref = d.sources.find((s) => s.id === d.ref);
-      el("picture").textContent = ref.title || ref.site;
-      el("voice").textContent = aux.map((s) => s.title || s.site).join(" \xB7 ");
-      el("count").textContent = t("Commentary|\u89E3\u8BF4|\u89E3\u8AAC") + (aux.length > 1 ? " \xD7 " + aux.length : "");
-      el("swap").hidden = aux.length > 1;
-      el("swap").onclick = () => void call("ref", { id: aux[0].id });
+      }
+      if (!aux.length) return;
       const [tone, label] = labels[d.sessionHealth];
       el("health").dataset.tone = tone;
       const msg = d.sessionHealth === "attention" && !d.viewer && aux.some((s) => s.confirmed && s.auto && s.ms < -80) ? t("Choose how to delay video|\u8BF7\u9009\u62E9\u753B\u9762\u5EF6\u8FDF\u65B9\u5F0F|\u6620\u50CF\u306E\u8ABF\u6574\u65B9\u6CD5\u3092\u9078\u629E") : tone === "success" ? "\u2713  " + t("In sync|\u5DF2\u540C\u6B65|\u540C\u671F\u6E08\u307F") : t(label);
@@ -365,6 +463,19 @@
       `<section hidden id="recovery"><strong role="status"></strong><aside></aside><div class="row"></div></section>`
     );
     const box = el("recovery");
+    const mainRow = box.querySelector(".row");
+    const more = document.createElement("details");
+    more.className = "methods";
+    more.innerHTML = "<summary>" + t("More options|\u5176\u4ED6\u65B9\u5F0F|\u305D\u306E\u4ED6\u306E\u65B9\u6CD5") + "</summary><div class='row'></div>";
+    if (!document.body.classList.contains("wide")) box.append(more);
+    const target = document.createElement("select");
+    target.setAttribute("aria-label", t("Align picture to|\u753B\u9762\u5BF9\u9F50\u5230|\u540C\u671F\u5BFE\u8C61"));
+    target.onchange = (e) => {
+      e.stopPropagation();
+      if (latest) render(latest);
+    };
+    mainRow.before(target);
+    let latest;
     const labels2 = {
       auto: "Adjust player|\u8C03\u6574\u539F\u64AD\u653E\u5668|\u30D7\u30EC\u30FC\u30E4\u30FC\u3092\u8ABF\u6574",
       probe: "Check player|\u68C0\u6D4B\u64AD\u653E\u5668|\u78BA\u8A8D",
@@ -380,22 +491,37 @@
       button.dataset.action = k;
       button.textContent = t(labels2[k]);
       if (k === "auto") button.className = "primary";
-      box.lastElementChild.append(button);
+      const extra = more.isConnected && ["pause", "slow", "probe", "control"].includes(k);
+      (extra ? more.lastElementChild : mainRow).append(button);
       return button;
     });
-    return (d) => {
+    return render;
+    function render(d) {
+      latest = d;
       const ref = d.sources.find((s) => s.id === d.ref);
       const aux = d.sources.filter((s) => s.id !== d.ref);
-      const late = aux.find(
+      const candidates2 = aux.filter(
         (s) => s.confirmed && s.ms < -80 && s.auto && !s.conflict
       );
+      const multiple = aux.length > 1;
+      const ids = candidates2.map((s) => s.instance).join();
+      if (target.dataset.ids !== ids) {
+        target.dataset.ids = ids;
+        target.replaceChildren(
+          new Option(t("Choose commentary|\u9009\u62E9\u8981\u5BF9\u9F50\u7684\u89E3\u8BF4|\u89E3\u8AAC\u3092\u9078\u629E"), "")
+        );
+        for (const s of candidates2)
+          target.add(new Option(s.title || s.site, String(s.id)));
+      }
+      const late = multiple ? candidates2.find((x) => x.id === Number(target.value)) : candidates2[0];
       const c = d.correction ?? { phase: "idle" }, v = d.viewer;
       const busy = ["checking", "pause", "slow", "seek", "verify"].includes(
         c.phase
       );
       const enabled = d.policy === "auto";
-      box.hidden = !ref || !(late || busy || c.result === "verifying" || c.result === "partial" || c.result === "inconclusive" || c.result === "insufficient" || enabled || v || d.videoError || !["idle", "done", "ready"].includes(c.phase));
+      box.hidden = !ref || !(candidates2.length || busy || c.result === "verifying" || c.result === "partial" || c.result === "inconclusive" || c.result === "insufficient" || enabled || v || d.videoError || !["idle", "done", "ready"].includes(c.phase));
       if (box.hidden) return;
+      target.hidden = !multiple || !candidates2.length || busy || !!v || c.result === "verifying";
       const show = /* @__PURE__ */ new Set();
       if (v) show.add("endViewer");
       else if (enabled || busy || c.phase !== "idle") show.add("cancel");
@@ -408,6 +534,8 @@
         if (!enabled && aux.length === 1) show.add("control");
         if (!ref.hd || ref.signal === "visible") show.add("viewer");
       }
+      more.hidden = !show.has("pause");
+      if (more.hidden) more.open = false;
       for (const button of buttons) {
         const k = button.dataset.action;
         button.hidden = !show.has(k);
@@ -427,7 +555,9 @@
         "Select the picture tab in the new window|\u8BF7\u5728\u65B0\u7A97\u53E3\u9009\u62E9\u753B\u9762\u6807\u7B7E\u9875|\u65B0\u3057\u3044\u30A6\u30A3\u30F3\u30C9\u30A6\u3067\u6620\u50CF\u30BF\u30D6\u3092\u9078\u629E"
       ) : (v.playing ? t("Delayed window|\u5EF6\u8FDF\u7A97\u53E3|\u9045\u5EF6\u8868\u793A") : t("Video ready in|\u753B\u9762\u7F13\u5B58\u5269\u4F59|\u6620\u50CF\u6E96\u5099\u307E\u3067")) + " \xB7 " + ((v.playing ? v.measured : v.delay - v.queued) / 1e3).toFixed(2) + " s" : busy ? (c.recovery ? t("Recovering seek delay|\u8865\u507F\u56DE\u9000\u8017\u65F6|\u30B7\u30FC\u30AF\u9045\u5EF6\u3092\u88DC\u6B63\u4E2D") : t(phases[c.phase])) + (remaining > 0 ? " \xB7 " + remaining + " s" : "") : late ? t("Picture ahead|\u753B\u9762\u8D85\u524D|\u6620\u50CF\u304C\u5148\u884C") + " " + (-late.ms / 1e3).toFixed(2) + " s" + (aux.length > 1 ? " \xB7 " + late.title : "") : enabled ? t("Auto picture control on|\u753B\u9762\u81EA\u52A8\u8C03\u6574\u5DF2\u5F00\u542F|\u6620\u50CF\u306E\u81EA\u52D5\u8ABF\u6574\u30AA\u30F3") : t("Picture control|\u753B\u9762\u63A7\u5236|\u6620\u50CF\u306E\u8ABF\u6574");
       box.querySelector("aside").textContent = [
-        v?.playing && d.sessionHealth === "holding" ? t(
+        !target.hidden ? t(
+          "Moving the picture affects all tracks.|\u8C03\u6574\u753B\u9762\u5C06\u5F71\u54CD\u6240\u6709\u97F3\u8F68\u3002|\u6620\u50CF\u306E\u8ABF\u6574\u306F\u5168\u5165\u529B\u306B\u5F71\u97FF\u3057\u307E\u3059\u3002"
+        ) : v?.playing && d.sessionHealth === "holding" ? t(
           "Playback continues. Waiting for shared sound or motion.|\u753B\u9762\u7EE7\u7EED\u64AD\u653E\uFF0C\u7B49\u5F85\u5171\u540C\u80CC\u666F\u58F0\u6216\u753B\u9762\u53D8\u5316\u3002|\u518D\u751F\u4E2D\u3002\u5171\u901A\u306E\u97F3\u58F0\u3084\u52D5\u304D\u3092\u5F85\u3063\u3066\u3044\u307E\u3059\u3002"
         ) : v?.playing && d.sessionHealth === "locked" ? t(
           "In sync in the delayed window|\u5EF6\u8FDF\u7A97\u53E3\u5DF2\u540C\u6B65|\u9045\u5EF6\u30A6\u30A3\u30F3\u30C9\u30A6\u3067\u540C\u671F\u6E08\u307F"
@@ -450,7 +580,7 @@
           "Video unavailable or protected|\u753B\u9762\u4E0D\u53EF\u7528\u6216\u53D7\u4FDD\u62A4|\u6620\u50CF\u53D6\u5F97\u4E0D\u53EF"
         ) + (d.videoError ? " \xB7 " + d.videoError : "") : ""
       ].filter(Boolean).join(" \xB7 ");
-    };
+    }
   }
   var el, settings, screen, phones, swap, refresh, speaker, phases;
   var init_compact = __esm({
@@ -795,7 +925,7 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
         el2("verification").querySelector("small").textContent = checks.map(
           (s, i) => (checks.length > 1 ? i + 1 + " \xB7 " : "") + (s.check.pending ? t("Checking\u2026|\u590D\u6838\u4E2D\u2026|\u78BA\u8A8D\u4E2D") : s.check.residual == null ? t("Insufficient evidence|\u8BC1\u636E\u4E0D\u8DB3|\u8A3C\u62E0\u4E0D\u8DB3") : t("Last residual |\u4E0A\u6B21\u6B8B\u5DEE |\u524D\u56DE\u306E\u5DEE ") + Math.round(s.check.residual) + " ms")
         ).join(" / ");
-        const key2 = d.ref + ":" + d.sources.map((s) => s.id).join();
+        const key2 = d.ref + ":" + d.sources.map((s) => s.instance).join();
         const changed = previous !== key2;
         previous = key2;
         el2("controls").hidden = !d.ref;
@@ -803,7 +933,7 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
         const add = main.querySelector("[data-key=add]");
         if (add && !add.disabled) {
           add.textContent = t(
-            !d.ref ? "Use this picture|\u4F7F\u7528\u8FD9\u4E2A\u753B\u9762|\u6620\u50CF\u306B\u8A2D\u5B9A" : sources.length === 1 ? "Use this commentary|\u4F7F\u7528\u8FD9\u4E2A\u89E3\u8BF4|\u89E3\u8AAC\u306B\u8A2D\u5B9A" : "Add source|\u6DFB\u52A0\u6765\u6E90|\u8FFD\u52A0"
+            !d.ref ? "Use this picture|\u4F7F\u7528\u8FD9\u4E2A\u753B\u9762|\u6620\u50CF\u306B\u8A2D\u5B9A" : sources.length === 1 ? "Use this commentary|\u4F7F\u7528\u8FD9\u4E2A\u89E3\u8BF4|\u89E3\u8AAC\u306B\u8A2D\u5B9A" : "Add this commentary|\u6DFB\u52A0\u5F53\u524D\u9875\u4E3A\u89E3\u8BF4|\u3053\u306E\u89E3\u8AAC\u3092\u8FFD\u52A0"
           );
           add.classList.toggle("primary", sources.length < 2);
         }
@@ -852,6 +982,47 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
  ${reference ? "" : '<canvas width="600" height="120"></canvas><small class="legend">' + t("Offset|\u504F\u79FB|\u5DEE") + " <span>" + t("Score|\u8BC4\u5206|\u30B9\u30B3\u30A2") + "</span> \xB7 " + t("Independent scales|\u72EC\u7ACB\u7F29\u653E|\u500B\u5225\u30B9\u30B1\u30FC\u30EB") + "</small>"}` : ""}`;
             card2.querySelector("h2").textContent = s.title;
             el2("tracks").append(card2);
+            if (!wide) {
+              const gain = card2.querySelector("input[data-key=volume]").closest(".row");
+              gain.classList.add("gain");
+              const visit = document.createElement("button");
+              visit.className = "visit";
+              visit.textContent = t("Go to tab|\u524D\u5F80\u6807\u7B7E\u9875|\u30BF\u30D6\u3078\u79FB\u52D5");
+              visit.onclick = async () => {
+                const response = await chrome.runtime.sendMessage({
+                  to: "host",
+                  cmd: "visit",
+                  id: s.id
+                });
+                if (response?.error)
+                  el2("error").textContent = t(
+                    "Tab unavailable|\u6807\u7B7E\u9875\u4E0D\u53EF\u7528|\u30BF\u30D6\u306A\u3057"
+                  );
+              };
+              card2.append(visit);
+              if (!reference) {
+                card2.firstElementChild.append(card2.querySelector("strong"));
+                const stats = document.createElement("dl");
+                stats.className = "timing";
+                for (const label2 of [
+                  "Applied delay|\u5B9E\u9645\u5EF6\u8FDF|\u9069\u7528\u9045\u5EF6",
+                  "Estimated residual|\u4F30\u8BA1\u6B8B\u5DEE|\u63A8\u5B9A\u6B8B\u5DEE",
+                  "Trim|\u4EBA\u5DE5\u8865\u507F|\u5FAE\u8ABF\u6574",
+                  "Audio history|\u53EF\u7528\u97F3\u9891|\u97F3\u58F0\u5C65\u6B74"
+                ]) {
+                  const dt = document.createElement("dt");
+                  dt.textContent = t(label2);
+                  stats.append(dt, document.createElement("dd"));
+                }
+                card2.querySelector("p").after(stats);
+                const fold = document.createElement("details");
+                fold.className = "fine";
+                fold.innerHTML = "<summary>" + t("Fine adjustment|\u5FAE\u8C03|\u5FAE\u8ABF\u6574") + "</summary>";
+                const row = card2.querySelector(".align").parentElement;
+                row.before(fold);
+                fold.append(row);
+              }
+            }
             if (!reference && !wide)
               timelines.set(
                 card2,
@@ -876,7 +1047,7 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
               tone,
               t("Connect both with video|\u4E24\u8DEF\u9700\u5F00\u542F\u753B\u9762|\u4E21\u65B9\u306E\u6620\u50CF\u304C\u5FC5\u8981")
             );
-          q("p").textContent = t("Buffer|\u7F13\u51B2|\u30D0\u30C3\u30D5\u30A1") + " " + s.available.toFixed(1) + " / 180 s \xB7 " + t("Target|\u76EE\u6807|\u76EE\u6A19") + " " + Math.round(s.target) + " ms";
+          q("p").textContent = t("Buffer|\u7F13\u51B2|\u30D0\u30C3\u30D5\u30A1") + " " + s.available.toFixed(1) + " / " + (s.pages - 1) + " s \xB7 " + t("Target|\u76EE\u6807|\u76EE\u6A19") + " " + Math.round(s.target) + " ms";
           if (!wide && reference) q("output").textContent = t("Picture|\u753B\u9762|\u6620\u50CF");
           const meter = q("meter");
           meter.value = s.peak ?? 0;
@@ -895,8 +1066,17 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
                 s.auto ? "Trim|\u5FAE\u8C03|\u5FAE\u8ABF\u6574" : "Delay|\u5EF6\u8FDF|\u9045\u5EF6"
               );
             }
+            if (!wide) {
+              const values = [
+                s.applied.toFixed(1) + " ms",
+                s.residual == null ? "\u2014" : Math.round(s.residual) + " ms",
+                s.auto ? Math.round(s.trim) + " ms" : "\u2014",
+                s.available.toFixed(1) + " / " + (s.pages - 1) + " s"
+              ];
+              card.querySelectorAll("dd").forEach((dd, i) => dd.textContent = values[i]);
+            }
             q("[data-key=seek]").textContent = t("Rewind picture|\u56DE\u9000\u753B\u9762|\u6620\u50CF\u3092\u623B\u3059") + " " + (Math.abs(s.ms ?? 0) / 1e3).toFixed(2) + " s";
-            q("[data-key=seek]").hidden = !(!d.viewer && s.confirmed && s.ms < -80);
+            q("[data-key=seek]").hidden = !wide || !(!d.viewer && s.confirmed && s.ms < -80);
             q("aside").textContent = (d.mode === "video" ? "" : s.audio?.background === false ? t("No steady background \xB7 |\u672A\u68C0\u6D4B\u5230\u6301\u7EED\u80CC\u666F \xB7 |\u74B0\u5883\u97F3\u4E0D\u8DB3 \xB7 ") : ["side", "cross"].includes(s.audio?.method) ? t("Center removed \xB7 |\u5DF2\u6D88\u9664\u5C45\u4E2D\u58F0 \xB7 |\u4E2D\u592E\u97F3\u9664\u53BB \xB7 ") : s.audio?.method === "broadband" ? t("Broadband agreement \xB7 |\u5BBD\u9891\u80CC\u666F\u4E00\u81F4 \xB7 |\u5E83\u5E2F\u57DF\u4E00\u81F4 \xB7 ") : t("Background mask \xB7 |\u80CC\u666F\u58F0\u7B5B\u9009 \xB7 |\u74B0\u5883\u97F3\u62BD\u51FA \xB7 ")) + t("Estimate|\u4F30\u7B97|\u63A8\u5B9A") + " " + (s.ms?.toFixed(1) ?? "\u2014") + " ms \xB7 " + t("Score \u2260 probability|\u8BC4\u5206\u975E\u6982\u7387|\u78BA\u7387\u3067\u306F\u306A\u3044") + " " + (s.confidence?.toFixed(2) ?? "\u2014") + (d.mode !== "audio" && !s.motion ? t(" \xB7 No motion| \xB7 \u65E0\u6709\u6548\u753B\u9762\u53D8\u5316| \xB7 \u52D5\u304D\u306A\u3057") : "") + (!d.viewer && s.confirmed && s.ms < -80 ? t(
               " \xB7 If DVR fails, pause the picture manually.| \xB7 \u65E0\u6CD5\u56DE\u9000\u65F6\u8BF7\u624B\u52A8\u6682\u505C\u753B\u9762\u3002| \xB7 \u624B\u52D5\u3067\u6620\u50CF\u3092\u4E00\u6642\u505C\u6B62\u3002"
             ) : "");
@@ -959,7 +1139,7 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
             events: d.events,
             channels: d.sources.map(
               (s) => Object.fromEntries(
-                "condition confirmed executed ms committed trim residual confidence evidenceAge check resolution sampleRate channelCount t gaps available applied target audio video drift motion".split(" ").map((k) => [k, s[k]])
+                "condition confirmed executed ms committed trim residual confidence evidenceAge check resolution sampleRate channelCount t gaps pages available applied target audio video drift motion".split(" ").map((k) => [k, s[k]])
               )
             )
           };

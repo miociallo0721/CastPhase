@@ -61,3 +61,49 @@ line.port.onmessage({ data: { stop: true } });
 assert.equal(tick(), false);
 assert.equal(line.ring.byteLength, 0);
 console.log("Worklet simulation passed");
+
+// Verify actual PCM and absolute sample positions across growth, retirement,
+// page reuse, and the full delay limit.
+sandbox.currentFrame = 0;
+const stream = new Processor();
+let frame = 0;
+function render(seconds) {
+  for (let n = 0; n < 375 * seconds; n++) {
+    for (let i = 0; i < 128; i++) left[i] = frame + i;
+    stream.process([[left, right]], [out]);
+    sandbox.currentFrame += 128;
+    frame += 128;
+    if (!stream.fade) assert.equal(out[0][127], frame - 1 - stream.delay);
+  }
+}
+function grow(n) {
+  for (let i = 0; i < n; i++)
+    stream.port.onmessage({ data: { page: new Float32Array(96000) } });
+}
+const send = (data) => stream.port.onmessage({ data });
+grow(25);
+send({ ms: 4521 });
+render(33);
+assert.equal(metrics.pages, 31);
+send({ keep: 6 });
+render(2);
+assert.equal(metrics.pages, 6);
+assert.equal(metrics.available, 5);
+send({ ms: 180000 });
+grow(175);
+render(100);
+assert.equal(metrics.applied, 4521);
+assert.equal(metrics.available, 105);
+render(76);
+assert.equal(metrics.applied, 180000);
+send({ ms: 0 });
+send({ keep: 6 });
+render(1);
+assert.equal(metrics.pages, 181);
+send({ keep: 6 });
+render(1);
+assert.equal(metrics.pages, 6);
+send({ stop: true });
+assert.equal(stream.ring.byteLength, 0);
+assert(!stream.pages.some(Boolean));
+console.log("Adaptive delay growth, shrink, full range and release passed");

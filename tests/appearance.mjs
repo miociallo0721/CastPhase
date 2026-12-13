@@ -46,7 +46,7 @@ export async function audit({ c, panel, base, connect }) {
           await Promise.all(
             pages.map((p) =>
               p
-                .locator("[data-tone=" + tone + "]")
+                .locator("[data-tone=" + tone + "]:visible")
                 .first()
                 .waitFor({ timeout: 24000 }),
             ),
@@ -117,6 +117,7 @@ export async function audit({ c, panel, base, connect }) {
   const id = await session();
   assert(id);
   await popup.click("#expand");
+  await popup.click(".fine summary");
   const trim = popup.locator("[data-key=trim]");
   await trim.focus();
   await popup.evaluate(() => {
@@ -127,6 +128,7 @@ export async function audit({ c, panel, base, connect }) {
   assert(
     await popup.evaluate(() => window.retained === document.activeElement),
   );
+  await popup.click("#back");
   const aux = panel.locator("article").last();
   await aux.locator("[data-key=auto]").click();
   const delay = aux.locator("[data-key=trim]");
@@ -141,10 +143,10 @@ export async function audit({ c, panel, base, connect }) {
   await sweep("buffering", 2, "warning");
   await change(310);
   // The toolbar popup is not exposed as a Playwright page on Linux.
-  // Walk the real tab order on its already-expanded extension-page twin.
+  // Walk the real tab order on its home page twin.
   await popup.bringToFront();
-  await popup.focus("#expand");
-  let steps = 0;
+  await popup.focus("header [data-key=console]");
+  let steps = 1;
   while (
     !(await popup.evaluate(() =>
       document.activeElement?.matches("[data-key=add]"),

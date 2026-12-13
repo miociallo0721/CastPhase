@@ -126,7 +126,7 @@ function render(d: any) {
     )
     .join(" / ");
 
-  const key = d.ref + ":" + d.sources.map((s: any) => s.id).join();
+  const key = d.ref + ":" + d.sources.map((s: any) => s.instance).join();
   const changed = previous !== key;
   previous = key;
   el("controls").hidden = !d.ref;
@@ -138,7 +138,7 @@ function render(d: any) {
         ? "Use this picture|使用这个画面|映像に設定"
         : sources.length === 1
           ? "Use this commentary|使用这个解说|解説に設定"
-          : "Add source|添加来源|追加",
+          : "Add this commentary|添加当前页为解说|この解説を追加",
     );
     add.classList.toggle("primary", sources.length < 2);
   }
@@ -223,6 +223,50 @@ function render(d: any) {
  }`;
       card.querySelector("h2")!.textContent = s.title;
       el("tracks").append(card);
+      if (!wide) {
+        const gain = card
+          .querySelector("input[data-key=volume]")!
+          .closest(".row")!;
+        gain.classList.add("gain");
+        const visit = document.createElement("button");
+        visit.className = "visit";
+        visit.textContent = t("Go to tab|前往标签页|タブへ移動");
+        visit.onclick = async () => {
+          const response = await chrome.runtime.sendMessage({
+            to: "host",
+            cmd: "visit",
+            id: s.id,
+          });
+          if (response?.error)
+            el("error").textContent = t(
+              "Tab unavailable|标签页不可用|タブなし",
+            );
+        };
+        card.append(visit);
+        if (!reference) {
+          card.firstElementChild!.append(card.querySelector("strong")!);
+          const stats = document.createElement("dl");
+          stats.className = "timing";
+          for (const label of [
+            "Applied delay|实际延迟|適用遅延",
+            "Estimated residual|估计残差|推定残差",
+            "Trim|人工补偿|微調整",
+            "Audio history|可用音频|音声履歴",
+          ]) {
+            const dt = document.createElement("dt");
+            dt.textContent = t(label);
+            stats.append(dt, document.createElement("dd"));
+          }
+          card.querySelector("p")!.after(stats);
+          const fold = document.createElement("details");
+          fold.className = "fine";
+          fold.innerHTML =
+            "<summary>" + t("Fine adjustment|微调|微調整") + "</summary>";
+          const row = card.querySelector(".align")!.parentElement!;
+          row.before(fold);
+          fold.append(row);
+        }
+      }
       if (!reference && !wide)
         timelines.set(
           card,
@@ -259,7 +303,9 @@ function render(d: any) {
       t("Buffer|缓冲|バッファ") +
       " " +
       s.available.toFixed(1) +
-      " / 180 s · " +
+      " / " +
+      (s.pages - 1) +
+      " s · " +
       t("Target|目标|目標") +
       " " +
       Math.round(s.target) +
@@ -293,12 +339,24 @@ function render(d: any) {
           s.auto ? "Trim|微调|微調整" : "Delay|延迟|遅延",
         );
       }
+      if (!wide) {
+        const values = [
+          s.applied.toFixed(1) + " ms",
+          s.residual == null ? "—" : Math.round(s.residual) + " ms",
+          s.auto ? Math.round(s.trim) + " ms" : "—",
+          s.available.toFixed(1) + " / " + (s.pages - 1) + " s",
+        ];
+        card
+          .querySelectorAll("dd")
+          .forEach((dd, i) => (dd.textContent = values[i]));
+      }
       q("[data-key=seek]").textContent =
         t("Rewind picture|回退画面|映像を戻す") +
         " " +
         (Math.abs(s.ms ?? 0) / 1000).toFixed(2) +
         " s";
-      q("[data-key=seek]").hidden = !(!d.viewer && s.confirmed && s.ms < -80);
+      q("[data-key=seek]").hidden =
+        !wide || !(!d.viewer && s.confirmed && s.ms < -80);
       q("aside").textContent =
         (d.mode === "video"
           ? ""
@@ -409,7 +467,7 @@ function render(d: any) {
       events: d.events,
       channels: d.sources.map((s: any) =>
         Object.fromEntries(
-          "condition confirmed executed ms committed trim residual confidence evidenceAge check resolution sampleRate channelCount t gaps available applied target audio video drift motion"
+          "condition confirmed executed ms committed trim residual confidence evidenceAge check resolution sampleRate channelCount t gaps pages available applied target audio video drift motion"
             .split(" ")
             .map((k) => [k, s[k]]),
         ),

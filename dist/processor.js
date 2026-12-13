@@ -67,7 +67,53 @@
         focus = new Focus();
         running = true;
         cap = sampleRate * 181;
-        ring = new Float32Array(this.cap * 2);
+        // Absolute one-second slots keep both read taps valid when resizing.
+        pages = new Array(181);
+        spare = [];
+        used = 0;
+        slot = -1;
+        oldest = 0;
+        history = 0;
+        offset = 0;
+        ring = new Float32Array(0);
+        resize(count) {
+          const keep = Math.max(
+            6,
+            count,
+            1 + Math.ceil(
+              Math.max(this.delay, this.target, this.fade ? this.next : 0) / sampleRate
+            )
+          );
+          while (this.used + this.spare.length > keep) {
+            if (this.spare.length) this.spare.pop();
+            else this.retire();
+          }
+          this.history = Math.min(
+            this.history,
+            Math.max(0, (this.used - 1) * sampleRate + this.offset)
+          );
+        }
+        retire() {
+          const page = this.pages[this.oldest];
+          this.pages[this.oldest] = void 0;
+          this.oldest = (this.oldest + 1) % 181;
+          this.used--;
+          return page;
+        }
+        advance() {
+          this.slot = (this.slot + 1) % 181;
+          this.ring = this.spare.pop() ?? this.retire();
+          this.pages[this.slot] = this.ring;
+          this.used++;
+          this.offset = 0;
+          this.history = Math.min(this.history, (this.used - 1) * sampleRate);
+        }
+        read(lag, ch) {
+          const pos = this.offset - lag;
+          if (pos >= 0) return this.ring[pos * 2 + ch];
+          const back = Math.ceil(-pos / sampleRate);
+          return this.pages[(this.slot + 181 - back) % 181][(pos + back * sampleRate) * 2 + ch];
+        }
         written = 0;
         delay = 0;
         target = 0;
@@ -84,10 +130,25 @@
         peak = 0;
         constructor() {
           super();
+          for (let i = 0; i < 6; i++)
+            this.spare.push(new Float32Array(sampleRate * 2));
+          this.advance();
           this.port.onmessage = ({ data }) => {
             if (data.stop) {
               this.running = false;
+              this.pages.fill(void 0);
+              this.spare.length = this.used = this.history = 0;
               this.ring = new Float32Array();
+              return;
+            }
+            if (!this.running) return;
+            if (data.page) {
+              if (this.used + this.spare.length < 181 && data.page.length === sampleRate * 2)
+                this.spare.push(data.page);
+              return;
+            }
+            if (data.keep) {
+              this.resize(data.keep);
               return;
             }
             this.target = Math.round(data.ms * sampleRate / 1e3);
@@ -99,16 +160,16 @@
           if (!this.running) return false;
           const [l, r = l] = inputs[0], out = outputs[0];
           for (let i = 0; i < out[0].length; i++) {
-            const a = l?.[i] ?? 0, b = r?.[i] ?? 0, v = (a + b) * 0.5, pos = this.written % this.cap;
+            const a = l?.[i] ?? 0, b = r?.[i] ?? 0, v = (a + b) * 0.5, pos = this.offset;
             this.ring[pos * 2] = a;
             this.ring[pos * 2 + 1] = b;
-            if (!this.fade && this.target !== this.delay && this.written >= this.target) {
+            if (!this.fade && this.target !== this.delay && this.target <= (this.used + this.spare.length - 1) * sampleRate && this.history >= this.target) {
               this.next = this.target;
               this.fade = 2400;
             }
             for (let j = 0; j < 2; j++) {
-              const old = this.ring[(pos - this.delay + this.cap) % this.cap * 2 + j];
-              out[j][i] = this.fade ? old + (this.ring[(pos - this.next + this.cap) % this.cap * 2 + j] - old) * (1 - this.fade / 2400) : old;
+              const old = this.read(this.delay, j);
+              out[j][i] = this.fade ? old + (this.read(this.next, j) - old) * (1 - this.fade / 2400) : old;
             }
             this.blend = this.mono ? Math.min(1, this.blend + 1 / 256) : Math.max(0, this.blend - 1 / 256);
             if (this.blend) {
@@ -117,6 +178,8 @@
             }
             if (this.fade && !--this.fade) this.delay = this.next;
             this.written++;
+            this.history++;
+            if (++this.offset === sampleRate) this.advance();
             this.sum += v;
             this.sideSum += (a - b) * 0.5;
             this.count++;
@@ -136,7 +199,11 @@
                   t: Math.floor(frame / 960),
                   rms: Math.sqrt(this.energy / 960),
                   peak: this.peak,
-                  available: Math.min(180, this.written / sampleRate),
+                  available: Math.min(
+                    this.used + this.spare.length - 1,
+                    this.history / sampleRate
+                  ),
+                  pages: this.used + this.spare.length,
                   fading: this.fade > 0,
                   applied: this.delay * 1e3 / sampleRate
                 });
