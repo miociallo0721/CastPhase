@@ -2,7 +2,7 @@
 
 **Your screen. Your commentary. In sync.**
 
-English · [简体中文](README.zh-CN.md) · [Download 0.10.0 prerelease](https://github.com/miociallo0721/CastPhase/raw/main/release/CastPhase.zip) · [Demo](assets/demo.gif)
+English · [简体中文](README.zh-CN.md) · [Download 0.11.0 prerelease](https://github.com/miociallo0721/CastPhase/raw/main/release/CastPhase.zip) · [Demo](assets/demo.gif)
 
 Watch a race on one site and listen to commentary from another. CastPhase uses the engine sounds, crowd reactions or game effects shared by both broadcasts to estimate their timing difference. The commentators can speak different languages.
 
@@ -28,14 +28,22 @@ In Signature, blue marks the reference and pink marks commentary. The lock label
 
 ![Compact popup with two local sources](assets/popup.png)
 
+## Stay in sync
+
+- **Playing tabs** lists audible and captured tabs. Titles and icons for other tabs require optional access. Selecting a tab switches to it. Open CastPhase there to authorize capture.
+- **Holding delay** keeps the last confirmed timing through missing evidence. A sustained shift requires repeated confirmation. The toolbar shows ✓ for a confirmed match, Ⅱ for holding, … for matching, ! for attention, M for manual and 1 for an unpaired source.
+- **Sync details → Check sync** measures residual timing while holding the current tap. A positive residual means more commentary delay is needed. The result can be inconclusive. **Resync** clears previous matching evidence.
+- **Console → Mix → Voice focus** adjusts the commentary channel's estimated voice and background independently. Select Mix in the route selector to hear original audio too. Centered sound effects and mono mixes can leak into the voice band. Leave both sliders at 100% to bypass.
+- **Save site mix** remembers settings for each ordered site combination. Enable **Recall saved mix on pairing** to apply it after connecting. Capture and player access still need fresh consent. **Forget all** clears saved mixes.
+
 ## When the picture is ahead
 
-[0.10.0 browser results and limitations](docs/REFERENCE.md)
+[0.11.0 browser results and limitations](docs/CONTINUITY.md)
 
 
 **Align once** slows a normal-speed player to 0.95× for small gaps up to 650 ms. For larger gaps it rewinds within the available range or briefly pauses and resumes. The extension checks for live catch-up and measures again. To allow automatic corrections, opt in under **Picture options** before connecting the first tab or choose **Auto this session** when a lag appears. This applies to a single commentary source. Stop adjustment cancels temporary rate changes or pauses. Completed seeks remain in effect.
 
-For players without usable controls, enable video capture for delayed playback under **Picture options** before connecting. When a lead is confirmed, choose **Delayed window** and watch that window. Leave the original running. This experimental feature uses local VP8 video up to 720p/25 fps and a bounded memory queue. Capture and decoding add latency. Black or protected video, silent audio, inaccessible players or an overloaded device may prevent alignment. CastPhase cannot bypass DRM.
+For players without usable controls, enable video capture for delayed playback under **Picture options** before connecting. When a lead is confirmed, choose **Delayed window** and watch that window. Leave the original running. The experimental window locally re-encodes tab pixels as VP8. Source requests the current physical tab size up to 3840×2160 at 60 fps. Lower ceilings are 1080p60 and 720p30. These are requests, not guaranteed output rates. The compressed queue scales with delay and stops at 384 MiB or earlier. If overloaded, reconnect with a lower ceiling. For original HDR, resolution and player controls, use native playback. Capture and decoding add latency. Black or protected video, silent audio, inaccessible players or an overloaded device may prevent alignment. CastPhase cannot bypass DRM.
 
 ## Timing and mixing
 

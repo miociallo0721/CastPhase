@@ -2,6 +2,7 @@ import { chromium } from "playwright";
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import assert from "node:assert/strict";
+const visual = !!process.env.VISUAL;
 const reverse = !!process.env.REVERSE;
 const clip = reverse
   ? execFileSync(
@@ -12,7 +13,9 @@ const clip = reverse
         "-f",
         "lavfi",
         "-i",
-        "testsrc2=s=160x90:r=10",
+        visual
+          ? "nullsrc=s=16x10:r=5,geq=lum='125+95*sin((X+17*Y+1)*floor(N/2)*1.7389)':cb=128:cr=128,scale=160:100:flags=neighbor"
+          : "testsrc2=s=160x90:r=10",
         "-f",
         "lavfi",
         "-i",
@@ -32,7 +35,6 @@ const clip = reverse
       { maxBuffer: 16000000 },
     )
   : null;
-const visual = !!process.env.VISUAL;
 const speech = !!process.env.SPEECH;
 function narration(language, text) {
   const wav = execFileSync("espeak-ng", ["-v", language, "--stdout", text], {
@@ -84,7 +86,7 @@ document.querySelector('button').onclick=async()=>{
 const voice=${speech}?new Int16Array(await (await fetch('/voice'+location.pathname)).arrayBuffer()):null;
 const canvas=document.createElement('canvas');canvas.width=640;canvas.height=360;canvas.style='position:fixed;inset:0;width:100%;height:100%';document.body.append(canvas)
 const g=canvas.getContext('2d')
-function paint(){let n=Math.floor((Date.now()+${req.url === "/a" ? 0 : 800})/400)
+function paint(){if(window.freeze){setTimeout(paint,100);return}let n=Math.floor((Date.now()+${req.url === "/a" ? 0 : 800})/400)
 for(let i=0;i<144;i++){g.fillStyle='hsl(165,60%,'+(50+40*Math.sin((i+1)*n*${process.env.SLOW ? 0.0017 : 1.7389}))+ '%)';g.fillRect(i%16*40,Math.floor(i/16)*40,40,40)}
 setTimeout(paint,100)}if(${visual})paint()
 const c=new AudioContext({sampleRate:44100,latencyHint:'playback'}),b=c.createBuffer(voice?2:1,48000*40,48000),p=b.getChannelData(0)
@@ -137,12 +139,12 @@ try {
   await panel.reload();
   async function connect(name) {
     const p = await c.newPage();
-    if (reverse) await p.setViewportSize({ width: 480, height: 270 });
+    if (reverse || visual) await p.setViewportSize({ width: 480, height: 270 });
     await p.goto("http://127.0.0.1:" + server.address().port + "/" + name);
     await p.click("button");
     await sleep(600);
     key("alt+shift+u");
-    await sleep(1000);
+    await sleep(1800);
     console.log(c.pages().map((p) => p.url()));
     const popup = process.env.AUDIT
       ? null
@@ -168,7 +170,11 @@ try {
       }
       key("Return");
     }
-    await sleep(1300);
+    await panel.waitForFunction(
+      (n) => document.querySelectorAll("article").length >= n,
+      name.charCodeAt(0) - 96,
+      { timeout: 10000 },
+    );
     console.log((await panel.innerText("main")).slice(0, 400));
     key("Escape");
     return p;
@@ -201,10 +207,19 @@ try {
           d.correction,
           d.viewer,
           d.videoError,
-          d.sources.map((s) => [s.signal, s.ms, s.stable]),
+          d.sources.map((s) => [
+            s.signal,
+            s.ms,
+            s.stable,
+            s.video,
+            s.audio?.score,
+            s.condition,
+            s.resolution,
+          ]),
         ]),
       );
     };
+    if (visual) await send("mode", { value: "video" });
     const now = await pic.evaluate(
       () => document.querySelector("video").currentTime,
     );
@@ -226,13 +241,19 @@ try {
     await panel.click("[data-action=viewer]");
     const win = await windowPromise;
     win.on("pageerror", console.error);
-    await wait((d) => d.viewer?.playing);
+    console.log("viewer", (await wait((d) => d.viewer?.playing)).viewer);
+    console.log("viewer label", await win.locator("output").innerText());
     assert(
       await win.evaluate(() =>
         document
           .querySelector("canvas")
           .getContext("2d")
-          .getImageData(0, 0, 500, 300)
+          .getImageData(
+            0,
+            0,
+            document.querySelector("canvas").width,
+            document.querySelector("canvas").height,
+          )
           .data.some((v, i) => i % 4 !== 3 && v > 65),
       ),
     );
@@ -245,9 +266,25 @@ try {
       await pic.evaluate(() => document.querySelector("video").currentTime),
     );
     await send("reset");
+    await wait((d) => d.sources[1].stable && d.sources[1].ms < -900);
     await panel.click("[data-action=auto]");
     console.log("realigning");
+    await sleep(500);
+    console.log(
+      "player response",
+      (await send("get")).correction,
+      await panel.innerText("#error"),
+    );
     await wait((d) => d.correction.phase === "done");
+    const compensated = await wait(
+      (d) =>
+        d.sources[1].stable &&
+        Math.abs(d.sources[1].ms - d.sources[1].applied) < 160,
+    );
+    console.log(
+      "post-seek residual",
+      compensated.sources[1].ms - compensated.sources[1].applied,
+    );
     const synced = await wait(
       (d) => d.sources[1].stable && Math.abs(d.sources[1].ms) < 160,
     );
@@ -353,6 +390,88 @@ try {
     );
     assert(locked.outPeak > 0);
     if (speech) assert.equal(locked.channels[1].audio.method, "side");
+    if (process.env.PLUS) {
+      const read = () =>
+        panel.evaluate(() =>
+          chrome.runtime.sendMessage({ to: "host", cmd: "get" }),
+        );
+      const before = await read();
+      await panel.click("[data-key=check]");
+      await panel.waitForFunction(
+        () =>
+          JSON.parse(document.querySelector("#diag").textContent).channels[1]
+            .check?.pending,
+      );
+      assert.equal((await read()).sources[1].target, before.sources[1].target);
+      await panel.waitForFunction(
+        () =>
+          JSON.parse(document.querySelector("#diag").textContent).channels[1]
+            .check?.pending === false,
+      );
+      console.log("Read-only check", (await read()).sources[1].check);
+      await panel.click("#sourcesMenu summary");
+      await panel
+        .locator("#sourcesMenu div button")
+        .first()
+        .waitFor({ timeout: 4500 });
+      await panel.click("#sourcesMenu summary");
+      await panel.click(".focusMix summary");
+      await panel.locator("[data-key=bed]").press("Home");
+      await panel.waitForFunction(
+        () => document.querySelector(".bedValue").textContent === "0%",
+      );
+      await panel.click("[data-key=save]");
+      await panel.locator("[data-key=bed]").press("End");
+      await panel.waitForFunction(
+        () => document.querySelector(".bedValue").textContent === "100%",
+      );
+      await panel.click("[data-key=load]");
+      await panel.waitForFunction(
+        () => document.querySelector(".bedValue").textContent === "0%",
+      );
+      await panel.locator("[data-key=bed]").press("End");
+      await panel.click(".focusMix summary");
+      assert(await sw.evaluate(() => chrome.action.getBadgeText({})));
+      console.log("PLUS PASS");
+    }
+    if (process.env.INTERRUPT && visual) {
+      const input = c.pages().find((p) => p.url().endsWith("/b"));
+      await input.evaluate(() => (window.freeze = true));
+      await panel.waitForFunction(
+        () =>
+          JSON.parse(document.querySelector("#diag").textContent).channels[1]
+            .condition === "holding",
+      );
+      const held = (await diag()).channels[1];
+      await sleep(2000);
+      assert.equal((await diag()).channels[1].target, held.target);
+      await input.evaluate(() => (window.freeze = false));
+      await panel.waitForFunction(
+        () =>
+          JSON.parse(document.querySelector("#diag").textContent).channels[1]
+            .condition === "locked",
+      );
+      console.log("HELD AND RECOVERED", held.target);
+    }
+    if (Number(process.env.LIVE_SECONDS) > 0) {
+      const end = Date.now() + Number(process.env.LIVE_SECONDS) * 1000;
+      let last = locked.channels[0].t;
+      while (Date.now() < end) {
+        await sleep(Math.min(30000, Math.max(1000, end - Date.now())));
+        const reading = await diag();
+        assert.equal(reading.context, "running");
+        assert.equal(reading.channels.length, 2);
+        assert(reading.channels[0].t > last);
+        last = reading.channels[0].t;
+        console.log(
+          "playback",
+          last,
+          reading.channels[1].condition,
+          reading.channels[1].gaps,
+          reading.workerMs,
+        );
+      }
+    }
     // Stop the host worker while the offscreen graph remains alive.
     const client = await c.newCDPSession(panel);
     const versions = [];

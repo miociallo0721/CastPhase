@@ -17,6 +17,108 @@
     }
   };
 
+  // src/continuity.ts
+  function condition(s, now, picture = 0) {
+    if (s.interrupted || s.conflict) return "attention";
+    if (!s.auto) return "manual";
+    if (s.stable) {
+      if (s.ms + picture < -80 || s.ms + picture > 18e4) return "attention";
+      return Math.abs(s.target - s.applied) > 1 ? "matching" : "locked";
+    }
+    if (s.confirmedAt)
+      return now - s.confirmedAt > 6e4 ? "attention" : "holding";
+    return now - s.startedAt > 6e4 ? "attention" : "matching";
+  }
+  var Continuity;
+  var init_continuity = __esm({
+    "src/continuity.ts"() {
+      "use strict";
+      Continuity = class {
+        value;
+        last = 0;
+        pending;
+        repeats = 0;
+        history = [];
+        drift = null;
+        clearEvidence() {
+          this.pending = void 0;
+          this.repeats = 0;
+          this.history = [];
+          this.drift = null;
+        }
+        accept(t, v, visual) {
+          const tolerance = visual ? 110 : 22;
+          if (v == null || !Number.isFinite(v) || Math.abs(v) > 18e4) {
+            this.pending = void 0;
+            this.repeats = 0;
+            return false;
+          }
+          const jump = this.value != null && Math.abs(this.value - v) > (visual ? 300 : 180);
+          if (jump) {
+            if (this.pending == null || Math.abs(this.pending - v) > tolerance)
+              this.repeats = 0;
+            this.pending = v;
+            if (++this.repeats < 4) return false;
+            this.clearEvidence();
+          }
+          this.pending = void 0;
+          this.repeats = 0;
+          if (t - this.last > 5e3) this.clearEvidence();
+          const h = this.history;
+          h.push({ t, v });
+          if (h.length > 24) h.shift();
+          if (h.length >= 6 && !visual) {
+            const slopes = [];
+            for (let i = 0; i < h.length; i++)
+              for (let j = i + 1; j < h.length; j++) {
+                const dt = h[j].t - h[i].t;
+                if (dt >= 3500) slopes.push(1e3 * (h[j].v - h[i].v) / dt);
+              }
+            if (slopes.length) {
+              slopes.sort((a, b) => a - b);
+              this.drift = slopes[slopes.length >> 1];
+            }
+          }
+          const delta = v - (this.value ?? v);
+          const advance = (this.drift ?? 0) * Math.min(2, (t - this.last) / 1e3);
+          if (this.value == null || jump || Math.abs(delta) > tolerance || visual)
+            this.value = v;
+          else if (Math.abs(delta) > 1)
+            this.value += delta * 0.45 + Math.max(-3, Math.min(3, advance)) * 0.55;
+          this.last = t;
+          return true;
+        }
+      };
+    }
+  });
+
+  // src/video.ts
+  function budget(width, height, fps, delay) {
+    const bitrate = Math.min(
+      45e6,
+      Math.max(15e5, Math.round(width * height * fps * 0.079))
+    );
+    const expected = bitrate * (delay + 1e3) / 8e3;
+    const ceiling = 384 * 1024 * 1024;
+    return {
+      bitrate,
+      limit: Math.min(ceiling, Math.ceil(expected * 1.6 + 4194304)),
+      frames: Math.ceil((delay + 2e3) * fps / 1e3) + 30,
+      allowed: expected < ceiling * 0.9
+    };
+  }
+  var profiles;
+  var init_video = __esm({
+    "src/video.ts"() {
+      "use strict";
+      profiles = {
+        source: [3840, 2160, 60],
+        hd: [1920, 1080, 60],
+        economy: [1280, 720, 30]
+      };
+    }
+  });
+
   // src/correction.ts
   var Correction;
   var init_correction = __esm({
@@ -136,6 +238,7 @@
   var init_relay = __esm({
     "src/relay.ts"() {
       "use strict";
+      init_video();
       Relay = class {
         constructor(session, video, delay, end, ready) {
           this.video = video;
@@ -144,7 +247,7 @@
           this.channel = new BroadcastChannel("castphase-" + session);
           this.channel.onmessage = ({ data }) => {
             this.last = Date.now();
-            if (data.type === "open" && !this.encoder) this.start();
+            if (data.type === "open" && !this.encoder) void this.start();
             if (data.type === "close") this.end(data.reason || "");
             if (data.type === "progress") {
               this.stats.queued = data.queued;
@@ -169,16 +272,57 @@
         frames = 0;
         closed = false;
         playing = false;
-        stats = { queued: 0, bytes: 0, skipped: 0, width: 0, height: 0 };
-        start() {
+        stats = {
+          queued: 0,
+          bytes: 0,
+          skipped: 0,
+          width: 0,
+          height: 0,
+          fps: 0,
+          bitrate: 0,
+          limit: 0,
+          acceleration: ""
+        };
+        async start() {
           const width = this.stats.width = this.video.videoWidth & ~1, height = this.stats.height = this.video.videoHeight & ~1;
-          this.channel.postMessage({
-            type: "config",
-            width,
-            height,
-            delay: this.delay
-          });
+          const fps = this.stats.fps = Math.min(
+            60,
+            Math.max(
+              1,
+              Math.round(
+                this.video.srcObject.getVideoTracks()[0].getSettings().frameRate || 30
+              )
+            )
+          );
+          const plan = budget(width, height, fps, this.delay);
+          if (!plan.allowed) {
+            this.end("memory");
+            return;
+          }
+          this.stats.bitrate = plan.bitrate;
+          this.stats.limit = plan.limit;
           try {
+            const config = {
+              codec: "vp8",
+              width,
+              height,
+              framerate: fps,
+              bitrate: plan.bitrate,
+              latencyMode: "realtime",
+              hardwareAcceleration: "prefer-hardware"
+            };
+            if (!(await VideoEncoder.isConfigSupported(config)).supported)
+              config.hardwareAcceleration = "no-preference";
+            if (this.closed) return;
+            this.stats.acceleration = config.hardwareAcceleration;
+            this.channel.postMessage({
+              type: "config",
+              width,
+              height,
+              delay: this.delay,
+              ...plan,
+              fps
+            });
             this.encoder = new VideoEncoder({
               output: (chunk) => {
                 if (this.closed) return;
@@ -193,38 +337,47 @@
               },
               error: () => this.end("codec")
             });
-            this.encoder.configure({
-              codec: "vp8",
-              width,
-              height,
-              framerate: 25,
-              bitrate: 3e6,
-              latencyMode: "realtime"
-            });
+            this.encoder.configure(config);
+            let previous = -1, produced = Date.now(), overload = 0;
             clearInterval(this.timer);
-            this.timer = window.setInterval(() => {
-              if (Date.now() - this.last > 6500) {
-                this.end("timeout");
-                return;
-              }
-              const encoder = this.encoder;
-              if (encoder.encodeQueueSize > 3 || this.video.readyState < 2) {
-                this.stats.skipped++;
-                return;
-              }
-              try {
-                const frame = new VideoFrame(this.video, {
-                  timestamp: Date.now() * 1e3
-                });
-                try {
-                  encoder.encode(frame, { keyFrame: this.frames++ % 50 === 0 });
-                } finally {
-                  frame.close();
+            this.timer = window.setInterval(
+              () => {
+                if (Date.now() - this.last > 6500) {
+                  this.end("timeout");
+                  return;
                 }
-              } catch {
-                this.end("codec");
-              }
-            }, 40);
+                const encoder = this.encoder;
+                if (Date.now() - produced > 5500) {
+                  this.end("stalled");
+                  return;
+                }
+                const count = this.video.getVideoPlaybackQuality().totalVideoFrames;
+                if (count > 0 && count === previous) return;
+                previous = count;
+                if (encoder.encodeQueueSize > 3 || this.video.readyState < 2) {
+                  this.stats.skipped++;
+                  if (++overload > fps * 2) this.end("overload");
+                  return;
+                }
+                try {
+                  produced = Date.now();
+                  overload = Math.max(0, overload - 1);
+                  const frame = new VideoFrame(this.video, {
+                    timestamp: Date.now() * 1e3
+                  });
+                  try {
+                    encoder.encode(frame, {
+                      keyFrame: this.frames++ % (fps * 2) === 0
+                    });
+                  } finally {
+                    frame.close();
+                  }
+                } catch {
+                  this.end("codec");
+                }
+              },
+              Math.floor(1e3 / fps)
+            );
           } catch {
             this.end("codec");
           }
@@ -244,8 +397,27 @@
   // src/engine.ts
   var require_engine = __commonJS({
     "src/engine.ts"() {
+      init_continuity();
+      init_video();
       init_correction();
       init_relay();
+      var badge = "";
+      var tick = 0;
+      var workerStarted = 0;
+      function notify() {
+        const now = Date.now();
+        const states = Array.from(channels.values(), ({ s }) => {
+          s.condition = s.id === ref && !s.interrupted ? "reference" : condition(s, now, relay?.playing ? relay.delay : 0);
+          return s.condition;
+        });
+        const next = !states.length ? "" : states.includes("attention") || videoError || correction.suspended ? "attention" : states.length === 1 ? "pair" : correction.running || relay && !relay.playing ? "matching" : states.includes("holding") ? "holding" : states.includes("matching") ? "matching" : states.includes("manual") ? "manual" : "locked";
+        if (next !== badge) {
+          badge = next;
+          void chrome.runtime.sendMessage({ to: "badge", state: next }).catch(() => {
+            badge = "retry";
+          });
+        }
+      }
       var correction = new Correction();
       var masterVolume = 1;
       var relay;
@@ -310,14 +482,26 @@
               (s.auto ? picture ? picture + s.signed : s.base : 0) + s.trim
             )
           );
-          line.port.postMessage({ ms: s.target, mono: s.mono });
+          line.port.postMessage({
+            ms: s.target,
+            mono: s.mono,
+            voice: s.voice,
+            bed: s.bed
+          });
         }
       }
-      function reset() {
+      function reset(moved = false) {
         generation++;
         worker?.postMessage({ reset: true });
-        for (const { s } of channels.values())
-          Object.assign(s, {
+        for (const c of channels.values()) {
+          c.older = c.previous = void 0;
+          if (moved) {
+            c.continuity = new Continuity();
+            c.s.confirmedAt = 0;
+          } else c.continuity.clearEvidence();
+          Object.assign(c.s, {
+            check: null,
+            startedAt: Date.now(),
             ms: null,
             stable: false,
             audio: null,
@@ -325,6 +509,7 @@
             conflict: false,
             drift: null
           });
+        }
         log("Analyzing");
       }
       async function init() {
@@ -339,11 +524,16 @@
         meter = ctx.createAnalyser();
         meter.fftSize = 256;
         master.connect(meter).connect(ctx.destination);
+        runWorker();
+        await ctx.resume();
+      }
+      function runWorker() {
         worker = new Worker("worker.js");
         busy = false;
         worker.onerror = () => {
           log("Worker error");
-          busy = false;
+          busy = true;
+          workerStarted = 0;
         };
         worker.onmessage = ({ data: d }) => {
           if ("cost" in d) {
@@ -352,29 +542,41 @@
             return;
           }
           if (d.generation !== generation) return;
-          const s = channels.get(d.id)?.s;
-          if (!s || s.id === ref) return;
+          const c = channels.get(d.id);
+          if (!c || c.s.id === ref) return;
+          const { s, continuity } = c;
+          const now = Date.now();
+          if (s.check?.pending) {
+            if (d.stable && now - s.check.start >= (d.audio?.valid ? 3e3 : 5e3)) {
+              const residual = d.ms + (relay?.playing ? relay.delay : 0) - s.applied;
+              s.check = { pending: false, residual, at: now };
+            }
+            return;
+          }
+          if (correction.running || s.interrupted || channels.get(ref)?.s.interrupted)
+            return;
+          const valid = continuity.accept(
+            now,
+            d.stable && !d.conflict ? d.ms : void 0,
+            !d.audio?.valid
+          );
+          d.stable = valid;
+          d.drift = continuity.drift;
           if (!!s.stable !== !!d.stable)
             log(d.stable ? "Match confirmed" : "Match lost");
           Object.assign(s, { stable: false, drift: null }, d);
           if (d.stable) {
-            s.signed = d.ms;
-            if (relay?.playing) routeAll();
+            s.confirmedAt = now;
+            s.signed = continuity.value;
+            s.base = Math.max(0, s.signed);
+            routeAll();
             if (!relay && channels.size === 2 && s.auto && !d.conflict)
-              correction.consider(ref, d.id, d.ms);
+              correction.consider(ref, d.id, s.signed);
           }
-          if (d.stable && d.ms < 0 && s.base) {
-            s.base = 0;
-            routeAll();
-          }
-          if (d.stable && d.ms >= 0 && Math.abs(s.base - d.ms) > 1) {
-            s.base = Math.abs(s.base - d.ms) < 12 ? 0.6 * s.base + 0.4 * d.ms : d.ms;
-            routeAll();
-          }
+          notify();
           s.history.push([d.ms ?? null, d.audio?.score ?? d.video?.score ?? null]);
           s.history.splice(0, Math.max(0, s.history.length - 120));
         };
-        await ctx.resume();
       }
       function remove(id) {
         const c = channels.get(id);
@@ -396,7 +598,10 @@
           ref = channels.keys().next().value ?? 0;
           route = "mix";
           reset();
-          for (const { s } of channels.values()) s.base = 0;
+          for (const c2 of channels.values()) {
+            c2.s.base = c2.s.signed = c2.s.confirmedAt = 0;
+            c2.continuity = new Continuity();
+          }
         }
         if (!channels.size) {
           worker.terminate();
@@ -407,18 +612,26 @@
           session = "";
           masterVolume = 1;
         } else routeAll();
+        notify();
       }
       async function add(d) {
         if (channels.has(d.id)) throw Error("Already connected");
+        const [maxW, maxH, fps] = d.hd ? profiles[d.quality] ?? profiles.source : [640, 360, 10];
+        let width = maxW, height = maxH;
+        if (d.hd && d.viewport?.every((x) => Number.isFinite(x) && x > 0)) {
+          const ratio = Math.min(1, width / d.viewport[0], height / d.viewport[1]);
+          width = Math.max(2, Math.round(d.viewport[0] * ratio / 2) * 2);
+          height = Math.max(2, Math.round(d.viewport[1] * ratio / 2) * 2);
+        }
         const mandatory = { chromeMediaSource: "tab", chromeMediaSourceId: d.token };
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: { mandatory },
           video: d.visual ? {
             mandatory: {
               ...mandatory,
-              maxWidth: d.hd ? 1280 : 640,
-              maxHeight: d.hd ? 720 : 360,
-              maxFrameRate: d.hd ? 25 : 5
+              maxWidth: width,
+              maxHeight: height,
+              maxFrameRate: fps
             }
           } : false
         });
@@ -438,6 +651,10 @@
             signed: 0,
             signal: "pending",
             volume: 1,
+            voice: 1,
+            bed: 1,
+            startedAt: Date.now(),
+            confirmedAt: 0,
             pan: 0,
             auto: true,
             base: 0,
@@ -448,7 +665,15 @@
             crop: 10,
             gaps: 0
           };
-          const c = { s, input, line, gain, pan, stream };
+          const c = {
+            s,
+            input,
+            line,
+            gain,
+            pan,
+            stream,
+            continuity: new Continuity()
+          };
           if (d.visual) {
             const v = c.video = document.createElement("video");
             v.muted = true;
@@ -468,7 +693,7 @@
             policy = "manual";
           }
           line.port.onmessage = ({ data }) => {
-            if (!channels.has(d.id)) return;
+            if (channels.get(d.id) !== c) return;
             const { p, side, ...metrics } = data;
             if (s.t && s.t + 1 !== data.t) {
               s.gaps++;
@@ -492,7 +717,17 @@
             log("Processor error");
             remove(d.id);
           };
-          for (const t of stream.getTracks()) t.onended = () => remove(d.id);
+          for (const t of stream.getTracks()) {
+            t.onended = () => {
+              if (channels.get(d.id) === c) remove(d.id);
+            };
+            t.onmute = t.onunmute = () => {
+              if (channels.get(d.id) !== c) return;
+              s.interrupted = stream.getAudioTracks().some((x) => x.muted);
+              log(s.interrupted ? "Input interrupted" : "Input changed");
+              reset();
+            };
+          }
           routeAll();
           log("Connected");
         } catch (e) {
@@ -510,34 +745,64 @@
       var g = canvas.getContext("2d", { willReadFrequently: true });
       setInterval(() => {
         if (!channels.size) return;
+        const now = Date.now();
+        if (tick && now - tick > 4e3) {
+          log("Clock interruption");
+          if (relay) endViewer("stalled");
+          reset();
+        }
+        tick = now;
+        if (ctx.state === "suspended") void ctx.resume().catch(() => {
+        });
+        if (busy && now - workerStarted > 12e3) {
+          worker.terminate();
+          runWorker();
+          reset();
+          log("Analysis restarted");
+        }
+        for (const { s } of channels.values()) {
+          if (s.check?.pending && now - s.check.start > 12e3)
+            s.check = { pending: false, at: now };
+          if (s.stable && now - s.confirmedAt > 5500) s.stable = false;
+        }
+        notify();
         if (correction.running)
           void correction.poll().then((done) => {
             if (done) {
               log(correction.status.phase);
-              reset();
+              reset(true);
             }
           });
+        const visualTick = Math.round(ctx.currentTime * 10);
         for (const c of channels.values()) {
           const { video: v, s } = c;
-          if (!v || v.readyState < 2) continue;
+          if (!v) continue;
+          if (v.readyState < 2) {
+            s.signal = "pending";
+            s.motion = false;
+            continue;
+          }
+          if (mode === "audio" && now - (s.signalAt ?? 0) < 400) continue;
+          s.signalAt = now;
+          s.resolution = [v.videoWidth, v.videoHeight];
           const k = s.crop / 100, w = v.videoWidth, h = v.videoHeight;
           g.drawImage(v, k * w, k * h, w * (1 - 2 * k), h * (1 - 2 * k), 0, 0, 16, 9);
           const pixels = g.getImageData(0, 0, 16, 9).data;
           const curr = Float32Array.from(
             { length: 144 },
-            (_, i) => pixels[i * 4 + 1]
+            (_, i) => pixels[i * 4] * 0.2126 + pixels[i * 4 + 1] * 0.7152 + pixels[i * 4 + 2] * 0.0722
           );
           const dark = !pixels.some((n, i) => i % 4 !== 3 && n >= 14);
           if (!dark) s.visibleAt = ctx.currentTime;
           s.signal = dark && ctx.currentTime - (s.visibleAt ?? 0) > 2 ? "black" : dark ? "pending" : "visible";
           if (s.id === ref && relay && s.signal === "black") endViewer("black");
-          if (c.previous) {
+          if (mode !== "audio" && c.previous) {
             const delta = curr.map((x, i) => x - (c.older ?? c.previous)[i]), norm = Math.hypot(...delta);
             if (norm > 35) s.lastMotion = ctx.currentTime;
             s.motion = ctx.currentTime - (s.lastMotion ?? -5) < 2;
             worker.postMessage({
               id: s.id,
-              t: Math.round(ctx.currentTime * 5),
+              t: visualTick,
               v: delta.map((x) => x / Math.max(60, norm))
             });
           }
@@ -546,12 +811,21 @@
         }
         if (!busy && channels.size > 1 && performance.now() - last > Math.max(850, cost * 5)) {
           busy = true;
+          workerStarted = now;
           last = performance.now();
           worker.postMessage({ ref, mode, generation });
         }
-      }, 200);
+      }, 100);
       async function command(d) {
         const s = channels.get(d.id)?.s;
+        if (d.cmd === "check" && channels.size > 1 && !correction.running) {
+          for (const { s: s2 } of channels.values())
+            if (s2.id !== ref) s2.check = { pending: true, start: Date.now() };
+        }
+        if (d.cmd === "metadata" && s) {
+          if (d.title) s.title = d.title;
+          if (d.site) s.site = d.site;
+        }
         if (d.cmd === "add") await add(d);
         if (d.cmd === "sink" && channels.size && typeof d.value === "string")
           await ctx.setSinkId(d.value);
@@ -590,29 +864,58 @@
         if (d.cmd === "remove") remove(d.id);
         if (d.cmd === "navigation" && s) {
           releaseControls();
+          s.interrupted = false;
           s.title = "Tab " + d.id;
           s.site = "";
-          reset();
+          reset(true);
         }
-        if (d.cmd === "reset" && channels.size) reset();
+        if (d.cmd === "reset" && channels.size) reset(true);
         if (d.cmd === "ref" && s) {
           releaseControls();
           ref = d.id;
-          for (const c of channels.values()) c.s.base = c.s.trim = 0;
+          for (const c of channels.values()) {
+            c.continuity = new Continuity();
+            c.s.confirmedAt = c.s.signed = c.s.base = c.s.trim = 0;
+          }
           reset();
         }
         if (d.cmd === "mode" && channels.size && ["audio", "video", "hybrid"].includes(d.value)) {
           mode = d.value;
+          for (const c of channels.values()) {
+            c.s.confirmedAt = 0;
+            c.continuity = new Continuity();
+          }
           reset();
         }
         if (d.cmd === "route" && ["mix", "monitor", "replace"].includes(d.value))
           route = d.value;
         if (d.cmd === "preset" && Array.isArray(d.values)) {
+          if (["mix", "replace", "monitor"].includes(d.route)) route = d.route;
+          if (Number.isFinite(d.masterVolume))
+            masterVolume = Math.min(1, Math.max(0, d.masterVolume));
+          if (["audio", "video", "hybrid"].includes(d.mode) && d.mode !== mode)
+            await command({ cmd: "mode", value: d.mode });
+          const used = /* @__PURE__ */ new Set();
           for (const c of channels.values()) {
-            const p = d.values.find((p2) => p2.site && p2.site === c.s.site);
+            const p = d.values.find(
+              (p2) => !used.has(p2) && p2.site && p2.site === c.s.site && (p2.ref == null || p2.ref === (c.s.id === ref))
+            );
+            used.add(p);
             if (!p) continue;
-            for (const k of ["volume", "pan", "trim", "auto", "mono", "mute"])
-              await command({ cmd: "set", key: k, id: c.s.id, value: p[k] });
+            for (const k of [
+              "volume",
+              "voice",
+              "bed",
+              "pan",
+              "auto",
+              "trim",
+              "mono",
+              "mute",
+              "normalize",
+              "crop"
+            ])
+              if (p[k] != null)
+                await command({ cmd: "set", key: k, id: c.s.id, value: p[k] });
           }
         }
         if (d.cmd === "set" && s) {
@@ -626,6 +929,8 @@
           }
           const bounds = {
             volume: [0, 2],
+            voice: [0, 2],
+            bed: [0, 1],
             trim: [s.auto ? -18e4 : 0, 18e4],
             pan: [-1, 1],
             crop: [0, 40]
@@ -638,7 +943,8 @@
           if (["solo", "mute", "auto", "mono", "normalize"].includes(d.key))
             s[d.key] = !!d.value;
         }
-        if (d.cmd !== "get") routeAll();
+        if (!["get", "metadata", "check"].includes(d.cmd)) routeAll();
+        notify();
         return {
           ...output(),
           masterVolume,

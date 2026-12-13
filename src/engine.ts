@@ -1,3 +1,39 @@
+import { Continuity, condition } from "./continuity";
+import { profiles } from "./video";
+let badge = "",
+  tick = 0,
+  workerStarted = 0;
+function notify() {
+  const now = Date.now();
+  const states = Array.from(channels.values(), ({ s }) => {
+    s.condition =
+      s.id === ref && !s.interrupted
+        ? "reference"
+        : condition(s, now, relay?.playing ? relay.delay : 0);
+    return s.condition;
+  });
+  const next = !states.length
+    ? ""
+    : states.includes("attention") || videoError || correction.suspended
+      ? "attention"
+      : states.length === 1
+        ? "pair"
+        : correction.running || (relay && !relay.playing)
+          ? "matching"
+          : states.includes("holding")
+            ? "holding"
+            : states.includes("matching")
+              ? "matching"
+              : states.includes("manual")
+                ? "manual"
+                : "locked";
+  if (next !== badge) {
+    badge = next;
+    void chrome.runtime.sendMessage({ to: "badge", state: next }).catch(() => {
+      badge = "retry";
+    });
+  }
+}
 import { Correction } from "./correction";
 import { Relay } from "./relay";
 const correction = new Correction();
@@ -19,6 +55,7 @@ function releaseControls() {
 }
 
 type Channel = {
+  continuity: Continuity;
   s: Record<string, any>;
   stream: MediaStream;
   line: AudioWorkletNode;
@@ -85,14 +122,28 @@ function routeAll() {
               (s.auto ? (picture ? picture + s.signed : s.base) : 0) + s.trim,
             ),
           );
-    line.port.postMessage({ ms: s.target, mono: s.mono });
+    line.port.postMessage({
+      ms: s.target,
+      mono: s.mono,
+      voice: s.voice,
+      bed: s.bed,
+    });
   }
 }
-function reset() {
+function reset(moved = false) {
   generation++;
   worker?.postMessage({ reset: true });
-  for (const { s } of channels.values())
-    Object.assign(s, {
+  for (const c of channels.values()) {
+    c.older = c.previous = undefined;
+    // Deliberate timeline moves invalidate the old position, even if the delay
+    // line is still holding audio. Require fresh matching before a new lock.
+    if (moved) {
+      c.continuity = new Continuity();
+      c.s.confirmedAt = 0;
+    } else c.continuity.clearEvidence();
+    Object.assign(c.s, {
+      check: null,
+      startedAt: Date.now(),
       ms: null,
       stable: false,
       audio: null,
@@ -100,6 +151,7 @@ function reset() {
       conflict: false,
       drift: null,
     });
+  }
   log("Analyzing");
 }
 async function init() {
@@ -114,11 +166,16 @@ async function init() {
   meter = ctx.createAnalyser();
   meter.fftSize = 256;
   master.connect(meter).connect(ctx.destination);
+  runWorker();
+  await ctx.resume();
+}
+function runWorker() {
   worker = new Worker("worker.js");
   busy = false;
   worker.onerror = () => {
     log("Worker error");
-    busy = false;
+    busy = true;
+    workerStarted = 0;
   };
   worker.onmessage = ({ data: d }) => {
     if ("cost" in d) {
@@ -127,30 +184,41 @@ async function init() {
       return;
     }
     if (d.generation !== generation) return;
-    const s = channels.get(d.id)?.s;
-    if (!s || s.id === ref) return;
+    const c = channels.get(d.id);
+    if (!c || c.s.id === ref) return;
+    const { s, continuity } = c;
+    const now = Date.now();
+    if (s.check?.pending) {
+      if (d.stable && now - s.check.start >= (d.audio?.valid ? 3000 : 5000)) {
+        const residual = d.ms + (relay?.playing ? relay.delay : 0) - s.applied;
+        s.check = { pending: false, residual, at: now };
+      }
+      return;
+    }
+    if (correction.running || s.interrupted || channels.get(ref)?.s.interrupted)
+      return;
+    const valid = continuity.accept(
+      now,
+      d.stable && !d.conflict ? d.ms : undefined,
+      !d.audio?.valid,
+    );
+    d.stable = valid;
+    d.drift = continuity.drift;
     if (!!s.stable !== !!d.stable)
       log(d.stable ? "Match confirmed" : "Match lost");
     Object.assign(s, { stable: false, drift: null }, d);
     if (d.stable) {
-      s.signed = d.ms;
-      if (relay?.playing) routeAll();
+      s.confirmedAt = now;
+      s.signed = continuity.value!;
+      s.base = Math.max(0, s.signed);
+      routeAll();
       if (!relay && channels.size === 2 && s.auto && !d.conflict)
-        correction.consider(ref, d.id, d.ms);
+        correction.consider(ref, d.id, s.signed);
     }
-    // A previously leading feed can fall behind after a seek or ad break.
-    if (d.stable && d.ms < 0 && s.base) {
-      s.base = 0;
-      routeAll();
-    }
-    if (d.stable && d.ms >= 0 && Math.abs(s.base - d.ms) > 1) {
-      s.base = Math.abs(s.base - d.ms) < 12 ? 0.6 * s.base + 0.4 * d.ms : d.ms;
-      routeAll();
-    }
+    notify();
     s.history.push([d.ms ?? null, d.audio?.score ?? d.video?.score ?? null]);
     s.history.splice(0, Math.max(0, s.history.length - 120));
   };
-  await ctx.resume();
 }
 function remove(id: number) {
   const c = channels.get(id);
@@ -172,7 +240,10 @@ function remove(id: number) {
     ref = channels.keys().next().value ?? 0;
     route = "mix";
     reset();
-    for (const { s } of channels.values()) s.base = 0;
+    for (const c of channels.values()) {
+      c.s.base = c.s.signed = c.s.confirmedAt = 0;
+      c.continuity = new Continuity();
+    }
   }
   if (!channels.size) {
     worker.terminate();
@@ -183,9 +254,20 @@ function remove(id: number) {
     session = "";
     masterVolume = 1;
   } else routeAll();
+  notify();
 }
 async function add(d: any) {
   if (channels.has(d.id)) throw Error("Already connected");
+  const [maxW, maxH, fps]: readonly number[] = d.hd
+    ? (profiles[d.quality as keyof typeof profiles] ?? profiles.source)
+    : [640, 360, 10];
+  let width: number = maxW,
+    height: number = maxH;
+  if (d.hd && d.viewport?.every((x: number) => Number.isFinite(x) && x > 0)) {
+    const ratio = Math.min(1, width / d.viewport[0], height / d.viewport[1]);
+    width = Math.max(2, Math.round((d.viewport[0] * ratio) / 2) * 2);
+    height = Math.max(2, Math.round((d.viewport[1] * ratio) / 2) * 2);
+  }
   const mandatory = { chromeMediaSource: "tab", chromeMediaSourceId: d.token };
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { mandatory },
@@ -193,9 +275,9 @@ async function add(d: any) {
       ? {
           mandatory: {
             ...mandatory,
-            maxWidth: d.hd ? 1280 : 640,
-            maxHeight: d.hd ? 720 : 360,
-            maxFrameRate: d.hd ? 25 : 5,
+            maxWidth: width,
+            maxHeight: height,
+            maxFrameRate: fps,
           },
         }
       : false,
@@ -222,6 +304,10 @@ async function add(d: any) {
       signal: "pending",
 
       volume: 1,
+      voice: 1,
+      bed: 1,
+      startedAt: Date.now(),
+      confirmedAt: 0,
       pan: 0,
       auto: true,
       base: 0,
@@ -232,7 +318,15 @@ async function add(d: any) {
       crop: 10,
       gaps: 0,
     };
-    const c: Channel = { s, input, line, gain, pan, stream };
+    const c: Channel = {
+      s,
+      input,
+      line,
+      gain,
+      pan,
+      stream,
+      continuity: new Continuity(),
+    };
     if (d.visual) {
       const v = (c.video = document.createElement("video"));
       v.muted = true;
@@ -252,7 +346,7 @@ async function add(d: any) {
       policy = "manual";
     }
     line.port.onmessage = ({ data }) => {
-      if (!channels.has(d.id)) return;
+      if (channels.get(d.id) !== c) return;
       const { p, side, ...metrics } = data;
       if (s.t && s.t + 1 !== data.t) {
         s.gaps++;
@@ -276,7 +370,17 @@ async function add(d: any) {
       log("Processor error");
       remove(d.id);
     };
-    for (const t of stream.getTracks()) t.onended = () => remove(d.id);
+    for (const t of stream.getTracks()) {
+      t.onended = () => {
+        if (channels.get(d.id) === c) remove(d.id);
+      };
+      t.onmute = t.onunmute = () => {
+        if (channels.get(d.id) !== c) return;
+        s.interrupted = stream.getAudioTracks().some((x) => x.muted);
+        log(s.interrupted ? "Input interrupted" : "Input changed");
+        reset();
+      };
+    }
     routeAll();
     log("Connected");
   } catch (e) {
@@ -294,16 +398,45 @@ canvas.height = 9;
 const g = canvas.getContext("2d", { willReadFrequently: true })!;
 setInterval(() => {
   if (!channels.size) return;
+  const now = Date.now();
+  if (tick && now - tick > 4000) {
+    log("Clock interruption");
+    if (relay) endViewer("stalled");
+    reset();
+  }
+  tick = now;
+  if (ctx.state === "suspended") void ctx.resume().catch(() => {});
+  if (busy && now - workerStarted > 12000) {
+    worker.terminate();
+    runWorker();
+    reset();
+    log("Analysis restarted");
+  }
+  for (const { s } of channels.values()) {
+    if (s.check?.pending && now - s.check.start > 12000)
+      s.check = { pending: false, at: now };
+    if (s.stable && now - s.confirmedAt > 5500) s.stable = false;
+  }
+  notify();
   if (correction.running)
     void correction.poll().then((done) => {
       if (done) {
         log(correction.status.phase);
-        reset();
+        reset(true);
       }
     });
+  const visualTick = Math.round(ctx.currentTime * 10);
   for (const c of channels.values()) {
     const { video: v, s } = c;
-    if (!v || v.readyState < 2) continue;
+    if (!v) continue;
+    if (v.readyState < 2) {
+      s.signal = "pending";
+      s.motion = false;
+      continue;
+    }
+    if (mode === "audio" && now - (s.signalAt ?? 0) < 400) continue;
+    s.signalAt = now;
+    s.resolution = [v.videoWidth, v.videoHeight];
     const k = s.crop / 100,
       w = v.videoWidth,
       h = v.videoHeight;
@@ -311,7 +444,10 @@ setInterval(() => {
     const pixels = g.getImageData(0, 0, 16, 9).data;
     const curr = Float32Array.from(
       { length: 144 },
-      (_, i) => pixels[i * 4 + 1],
+      (_, i) =>
+        pixels[i * 4] * 0.2126 +
+        pixels[i * 4 + 1] * 0.7152 +
+        pixels[i * 4 + 2] * 0.0722,
     );
     const dark = !pixels.some((n, i) => i % 4 !== 3 && n >= 14);
     if (!dark) s.visibleAt = ctx.currentTime;
@@ -322,14 +458,14 @@ setInterval(() => {
           ? "pending"
           : "visible";
     if (s.id === ref && relay && s.signal === "black") endViewer("black");
-    if (c.previous) {
+    if (mode !== "audio" && c.previous) {
       const delta = curr.map((x, i) => x - (c.older ?? c.previous!)[i]),
         norm = Math.hypot(...delta);
       if (norm > 35) s.lastMotion = ctx.currentTime;
       s.motion = ctx.currentTime - (s.lastMotion ?? -5) < 2;
       worker.postMessage({
         id: s.id,
-        t: Math.round(ctx.currentTime * 5),
+        t: visualTick,
         v: delta.map((x) => x / Math.max(60, norm)),
       });
     }
@@ -342,12 +478,21 @@ setInterval(() => {
     performance.now() - last > Math.max(850, cost * 5)
   ) {
     busy = true;
+    workerStarted = now;
     last = performance.now();
     worker.postMessage({ ref, mode, generation });
   }
-}, 200);
+}, 100);
 async function command(d: any) {
   const s = channels.get(d.id)?.s;
+  if (d.cmd === "check" && channels.size > 1 && !correction.running) {
+    for (const { s } of channels.values())
+      if (s.id !== ref) s.check = { pending: true, start: Date.now() };
+  }
+  if (d.cmd === "metadata" && s) {
+    if (d.title) s.title = d.title;
+    if (d.site) s.site = d.site;
+  }
   if (d.cmd === "add") await add(d);
   if (d.cmd === "sink" && channels.size && typeof d.value === "string")
     await (
@@ -400,15 +545,19 @@ async function command(d: any) {
   if (d.cmd === "remove") remove(d.id);
   if (d.cmd === "navigation" && s) {
     releaseControls();
+    s.interrupted = false;
     s.title = "Tab " + d.id;
     s.site = "";
-    reset();
+    reset(true);
   }
-  if (d.cmd === "reset" && channels.size) reset();
+  if (d.cmd === "reset" && channels.size) reset(true);
   if (d.cmd === "ref" && s) {
     releaseControls();
     ref = d.id;
-    for (const c of channels.values()) c.s.base = c.s.trim = 0;
+    for (const c of channels.values()) {
+      c.continuity = new Continuity();
+      c.s.confirmedAt = c.s.signed = c.s.base = c.s.trim = 0;
+    }
     reset();
   }
   if (
@@ -417,16 +566,45 @@ async function command(d: any) {
     ["audio", "video", "hybrid"].includes(d.value)
   ) {
     mode = d.value;
+    for (const c of channels.values()) {
+      c.s.confirmedAt = 0;
+      c.continuity = new Continuity();
+    }
     reset();
   }
   if (d.cmd === "route" && ["mix", "monitor", "replace"].includes(d.value))
     route = d.value;
   if (d.cmd === "preset" && Array.isArray(d.values)) {
+    if (["mix", "replace", "monitor"].includes(d.route)) route = d.route;
+    if (Number.isFinite(d.masterVolume))
+      masterVolume = Math.min(1, Math.max(0, d.masterVolume));
+    if (["audio", "video", "hybrid"].includes(d.mode) && d.mode !== mode)
+      await command({ cmd: "mode", value: d.mode });
+    const used = new Set();
     for (const c of channels.values()) {
-      const p = d.values.find((p: any) => p.site && p.site === c.s.site);
+      const p = d.values.find(
+        (p: any) =>
+          !used.has(p) &&
+          p.site &&
+          p.site === c.s.site &&
+          (p.ref == null || p.ref === (c.s.id === ref)),
+      );
+      used.add(p);
       if (!p) continue;
-      for (const k of ["volume", "pan", "trim", "auto", "mono", "mute"])
-        await command({ cmd: "set", key: k, id: c.s.id, value: p[k] });
+      for (const k of [
+        "volume",
+        "voice",
+        "bed",
+        "pan",
+        "auto",
+        "trim",
+        "mono",
+        "mute",
+        "normalize",
+        "crop",
+      ])
+        if (p[k] != null)
+          await command({ cmd: "set", key: k, id: c.s.id, value: p[k] });
     }
   }
   if (d.cmd === "set" && s) {
@@ -440,6 +618,8 @@ async function command(d: any) {
     }
     const bounds: Record<string, number[]> = {
       volume: [0, 2],
+      voice: [0, 2],
+      bed: [0, 1],
       trim: [s.auto ? -180000 : 0, 180000],
       pan: [-1, 1],
       crop: [0, 40],
@@ -452,7 +632,8 @@ async function command(d: any) {
     if (["solo", "mute", "auto", "mono", "normalize"].includes(d.key))
       s[d.key] = !!d.value;
   }
-  if (d.cmd !== "get") routeAll();
+  if (!["get", "metadata", "check"].includes(d.cmd)) routeAll();
+  notify();
   return {
     ...output(),
     masterVolume,

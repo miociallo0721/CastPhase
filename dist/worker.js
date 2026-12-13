@@ -17,6 +17,71 @@
     }
   };
 
+  // src/consensus.ts
+  function consensus(a, b, m) {
+    if (!m || !m.background || m.beds.some((x) => x.textured < 50) || m.score < 0.075 || m.margin < 0.025 || Math.min(...m.windows) < 0)
+      return;
+    const end = Math.min(a.last, b.last) + Math.min(0, m.lag);
+    const votes = [];
+    const y = new Float32Array(600), scores = new Float32Array(289);
+    for (let j = 0; j < 48; j++) {
+      const t = end - 3 - j * 2;
+      const x = a.pcm.get(t);
+      if (!x) continue;
+      let ready = true;
+      for (let k = 0; k < 5; k++) {
+        const p = b.pcm.get(t - m.lag - 2 + k);
+        if (!p) {
+          ready = false;
+          break;
+        }
+        y.set(p, k * 120);
+      }
+      if (!ready) continue;
+      let peak = 0, shift = 0, energy = 0;
+      for (let i = 1; i < 120; i++) energy += (x[i] - x[i - 1]) ** 2;
+      if (energy < 1e-7) continue;
+      for (let d = -144; d <= 144; d++) {
+        let cross = 0, power = 0;
+        for (let i = 1, k = 241 - d; i < 120; i++, k++) {
+          const v = y[k] - y[k - 1];
+          cross += (x[i] - x[i - 1]) * v;
+          power += v * v;
+        }
+        const r = scores[d + 144] = Math.abs(cross) / Math.sqrt(energy * power + 1e-18);
+        if (r > peak) {
+          peak = r;
+          shift = d;
+        }
+      }
+      if (peak < 0.58) continue;
+      let rival = 0;
+      for (let d = -144; d <= 144; d++)
+        if (Math.abs(d - shift) > 5) rival = Math.max(rival, scores[d + 144]);
+      if (peak - rival > 0.14) votes.push({ shift, index: j, peak });
+    }
+    if (votes.length < 18) return;
+    const shifts = votes.map((v) => v.shift).sort((x, y2) => x - y2);
+    const median = shifts[shifts.length >> 1];
+    const group = votes.filter((v) => Math.abs(v.shift - median) <= 24);
+    if (group.length < Math.max(18, 0.7 * votes.length) || [0, 1, 2].some(
+      (k) => group.filter((v) => Math.floor(v.index / 16) === k).length < 4
+    ))
+      return;
+    return {
+      ...m,
+      ms: 20 * m.lag + median / 6,
+      valid: true,
+      shortWindows: group.length,
+      localPeak: group.reduce((n, v) => n + v.peak, 0) / group.length
+    };
+  }
+  var init_consensus = __esm({
+    "src/consensus.ts"() {
+      "use strict";
+    }
+  });
+
   // src/dsp.ts
   function fft(x) {
     const n = x.length, y = new Float64Array(n);
@@ -222,6 +287,7 @@
   // src/worker.ts
   var require_worker = __commonJS({
     "src/worker.ts"() {
+      init_consensus();
       init_dsp();
       var tracks = /* @__PURE__ */ new Map();
       self.onmessage = ({ data: d }) => {
@@ -239,22 +305,48 @@
             for (const [id, b] of tracks) {
               if (id === d.ref) continue;
               const side = d.mode !== "video" && r.side && b.side && r.side.last === r.a.last && b.side.last === b.a.last ? estimate(r.side, b.side) : void 0;
-              const match = d.mode === "video" ? void 0 : side?.valid ? side : estimate(r.a, b.a);
-              const audio = match ? { ...match, method: side?.valid ? "side" : "masked" } : void 0;
-              const video = d.mode === "audio" ? void 0 : search(
+              const verified = side && !side.valid && r.side && b.side ? consensus(r.side, b.side, side) : void 0;
+              const match = d.mode === "video" ? void 0 : side?.valid ? side : verified ?? estimate(r.a, b.a);
+              let best = match, method = side?.valid || verified ? "side" : "masked";
+              if (d.mode !== "video" && !best?.valid) {
+                for (const [x, y] of [
+                  [r.side, b.a],
+                  [r.a, b.side]
+                ]) {
+                  if (!x || !y || x.last !== r.a.last || y.last !== b.a.last)
+                    continue;
+                  const mixed = estimate(x, y);
+                  if (mixed?.valid && mixed.peak > 0.35 && mixed.margin > 0.055) {
+                    best = mixed;
+                    method = "cross";
+                    break;
+                  }
+                }
+              }
+              const audio = best ? { ...best, method } : void 0;
+              let video = d.mode === "audio" ? void 0 : search(
                 r.v,
                 b.v,
                 Math.min(
                   [...r.v.keys()].at(-1) ?? 0,
                   [...b.v.keys()].at(-1) ?? 0
                 ),
-                900,
-                25
+                1800,
+                45
               );
-              const visual = video?.valid && video.score > 0.31 && video.margin > 0.14;
-              const conflict = visual && audio?.valid && Math.abs(video.lag * 200 - audio.ms) > 300;
-              const ms = conflict ? void 0 : audio?.valid ? audio.ms : visual ? video.lag * 200 : void 0;
-              const timing = ms === void 0 ? void 0 : b.line.update(b.a.last / 50, ms, audio?.valid ? 20 : 210);
+              if (d.mode !== "audio" && (!video?.valid || video.score <= 0.31 || video.margin <= 0.14)) {
+                const end = Math.min(
+                  [...r.coarse.keys()].at(-1) ?? 0,
+                  [...b.coarse.keys()].at(-1) ?? 0
+                );
+                const slow = search(r.coarse, b.coarse, end, 900, 25);
+                if (slow?.valid && slow.score > 0.31 && slow.margin > 0.14)
+                  video = { ...slow, lag: slow.lag * 2 };
+              }
+              const visual = video?.valid && video.score > 0.31 && video.margin > 0.14 ? video : void 0;
+              const conflict = visual && audio?.valid && Math.abs(visual.lag * 100 - audio.ms) > 300;
+              const ms = conflict ? void 0 : audio?.valid ? audio.ms : visual ? visual.lag * 100 : void 0;
+              const timing = ms === void 0 ? void 0 : b.line.update(b.a.last / 50, ms, audio?.valid ? 20 : 110);
               if (!timing) b.line.points = [];
               self.postMessage({
                 generation: d.generation,
@@ -270,8 +362,13 @@
           return;
         }
         if (!tracks.has(d.id))
-          tracks.set(d.id, { a: new Track(), v: /* @__PURE__ */ new Map(), line: new Timeline() });
-        const { a, v } = tracks.get(d.id);
+          tracks.set(d.id, {
+            a: new Track(),
+            v: /* @__PURE__ */ new Map(),
+            coarse: /* @__PURE__ */ new Map(),
+            line: new Timeline()
+          });
+        const { a, v, coarse } = tracks.get(d.id);
         if (d.p) {
           a.add(d.t, d.p);
           const channel = tracks.get(d.id);
@@ -282,8 +379,21 @@
             channel.side = void 0;
         }
         if (d.v) {
-          v.set(d.t, d.v);
-          if (v.size > 950) v.delete(v.keys().next().value);
+          if (!v.has(d.t) || Math.hypot(...d.v) > Math.hypot(...v.get(d.t)))
+            v.set(d.t, d.v);
+          const t = Math.floor(d.t / 2);
+          const prev = coarse.get(t);
+          if (!prev) coarse.set(t, d.v);
+          else {
+            const pooled = prev.map((value, i) => value + d.v[i]);
+            const norm = Math.max(1, Math.hypot(...pooled));
+            coarse.set(
+              t,
+              pooled.map((x) => x / norm)
+            );
+          }
+          if (coarse.size > 950) coarse.delete(coarse.keys().next().value);
+          if (v.size > 1900) v.delete(v.keys().next().value);
         }
       };
     }

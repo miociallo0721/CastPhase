@@ -7,7 +7,12 @@
   var lang = localStorage.lang ?? (navigator.language.startsWith("zh") ? "1" : navigator.language.startsWith("ja") ? "2" : "0");
   var t = (s) => s.split("|")[lang];
   var channel = new BroadcastChannel("castphase-" + location.hash.slice(1));
+  var displayed = 0;
+  var fps = 0;
+  var mark = performance.now();
   var decoder;
+  var limit = 0;
+  var maxFrames = 0;
   var delay = 0;
   var bytes = 0;
   var last = Date.now();
@@ -44,12 +49,15 @@
         canvas.width = data.width;
         canvas.height = data.height;
         delay = data.delay;
+        limit = data.limit;
+        maxFrames = data.frames;
         decoder = new VideoDecoder({
           output(frame) {
             try {
               if (!ended) {
                 g.drawImage(frame, 0, 0);
                 playing = true;
+                displayed++;
               }
             } finally {
               frame.close();
@@ -67,7 +75,7 @@
         });
         frames.push(chunk);
         bytes += chunk.byteLength;
-        if (bytes > 96 * 1024 * 1024 || frames.length > 4750) stop("memory");
+        if (bytes > limit || frames.length > maxFrames) stop("memory");
       }
     } catch {
       stop("codec");
@@ -94,8 +102,13 @@
     }
   }, 10);
   var report = setInterval(() => {
+    if (performance.now() - mark >= 1e3) {
+      fps = Math.round(displayed * 1e3 / (performance.now() - mark));
+      displayed = 0;
+      mark = performance.now();
+    }
     const queued = frames.length ? Math.min(delay, Date.now() - frames[0].timestamp / 1e3) : 0;
-    label.textContent = (playing ? t("Delayed video|\u5EF6\u8FDF\u753B\u9762|\u9045\u5EF6\u6620\u50CF") : t("Buffering|\u7F13\u51B2\u4E2D|\u84C4\u7A4D\u4E2D")) + " \xB7 " + ((playing ? delay : delay - queued) / 1e3).toFixed(2) + " s \xB7 " + canvas.width + "\xD7" + canvas.height + " \xB7 " + (bytes / 1048576).toFixed(1) + " MiB";
+    label.textContent = (playing ? t("Delayed video|\u5EF6\u8FDF\u753B\u9762|\u9045\u5EF6\u6620\u50CF") : t("Buffering|\u7F13\u51B2\u4E2D|\u84C4\u7A4D\u4E2D")) + " \xB7 " + ((playing ? delay : delay - queued) / 1e3).toFixed(2) + " s \xB7 " + canvas.width + "\xD7" + canvas.height + " \xB7 " + (bytes / 1048576).toFixed(1) + " MiB \xB7 " + fps + " fps";
     channel.postMessage({ type: "progress", queued, bytes, playing });
   }, 200);
   window.addEventListener("pagehide", () => stop(""));

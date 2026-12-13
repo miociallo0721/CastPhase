@@ -3,6 +3,40 @@ const url = chrome.runtime.getURL;
 const send = (d: object) => chrome.runtime.sendMessage({ ...d, to: "engine" });
 let starting: Promise<void> | undefined;
 async function run(d: any) {
+  if (d.cmd === "list") {
+    const tabs = await chrome.tabs.query({ audible: true });
+    for (const capture of await chrome.tabCapture.getCapturedTabs()) {
+      if (
+        capture.status === "active" &&
+        !tabs.some((t) => t.id === capture.tabId)
+      ) {
+        const tab = await chrome.tabs.get(capture.tabId).catch(() => null);
+        if (tab) tabs.push(tab);
+      }
+    }
+    return tabs
+      .filter((tab) => tab.id && (!tab.url || /^https?:/.test(tab.url)))
+      .map((tab) => ({
+        id: tab.id,
+        title: tab.title,
+        active: tab.active,
+        muted: tab.mutedInfo?.muted,
+        url: tab.url ? new URL(tab.url).origin : undefined,
+      }));
+  }
+  if (d.cmd === "visit" && Number.isInteger(d.id)) {
+    const tab = await chrome.tabs.get(d.id);
+    if (
+      !tab.audible &&
+      !(await chrome.tabCapture.getCapturedTabs()).some(
+        (t) => t.tabId === d.id && t.status === "active",
+      )
+    )
+      throw Error("Tab no longer audible");
+    await chrome.windows.update(tab.windowId, { focused: true });
+    await chrome.tabs.update(d.id, { active: true });
+    return { ok: true };
+  }
   const exists = (
     await chrome.runtime.getContexts({
       contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT],
@@ -27,6 +61,20 @@ async function run(d: any) {
             "Mix authorized tab streams and analyze local fingerprints",
         })
         .finally(() => (starting = undefined)));
+    // Chromium can scale a small tab up to the requested bounds. Ask for its
+    // current physical viewport and keep the selected profile as a ceiling.
+    if (d.hd) {
+      const results = await chrome.scripting
+        .executeScript({
+          target: { tabId: tab.id },
+          func: () => [
+            Math.ceil(innerWidth * devicePixelRatio),
+            Math.ceil(innerHeight * devicePixelRatio),
+          ],
+        })
+        .catch(() => []);
+      d.viewport = results[0]?.result;
+    }
     const token = await chrome.tabCapture.getMediaStreamId({
       targetTabId: tab.id,
     });
@@ -59,6 +107,26 @@ async function run(d: any) {
 }
 chrome.runtime.onMessage.addListener((d, s, reply) => {
   if (
+    d?.to === "badge" &&
+    s.id === chrome.runtime.id &&
+    s.url === url("engine.html")
+  ) {
+    const entry: Record<string, string[]> = {
+      locked: ["✓", "#277553"],
+      attention: ["!", "#995100"],
+      holding: ["Ⅱ", "#795D31"],
+      matching: ["…", "#506BA6"],
+      manual: ["M", "#595365"],
+      pair: ["1", "#506BA6"],
+    };
+    const [text, color] = entry[d.state] ?? ["", "#506BA6"];
+    Promise.all([
+      chrome.action.setBadgeBackgroundColor({ color }),
+      chrome.action.setBadgeText({ text }),
+    ]).then(() => reply(true));
+    return true;
+  }
+  if (
     d?.to === "player" &&
     s.id === chrome.runtime.id &&
     s.url === url("engine.html") &&
@@ -89,5 +157,21 @@ chrome.tabs.onRemoved.addListener((id) => {
   send({ cmd: "remove", id }).catch(() => {});
 });
 chrome.tabs.onUpdated.addListener((id, c) => {
+  if (c.status === "complete" || c.title)
+    chrome.tabCapture
+      .getCapturedTabs()
+      .then(async (captures) => {
+        if (!captures.some((c) => c.tabId === id && c.status === "active"))
+          return;
+        const tab = await chrome.tabs.get(id);
+        if (tab.url && /^https?:/.test(tab.url))
+          return send({
+            cmd: "metadata",
+            id,
+            title: tab.title,
+            site: new URL(tab.url).hostname,
+          });
+      })
+      .catch(() => {});
   if (c.status === "loading") send({ cmd: "navigation", id }).catch(() => {});
 });

@@ -16,3 +16,12 @@ Guided pairing, commentary selection on the second connection, two-source swap, 
 - On-demand player checks, session opt-in, short slowdown, range-aware rewind, temporary pause, playback verification and fresh matching.
 - Experimental delayed local window for explicitly video-enabled picture tabs. Capture restrictions still apply.
 - Added Chromium player tests and two-tab reverse timing fixtures. See [verification](docs/REFERENCE.md) for intermittent full-session failures.
+
+## 0.11.0 · Continuity (prerelease)
+
+- Hold confirmed delays during missing evidence, reject transient timing jumps and estimate drift over a rolling history.
+- Check residual timing without moving the current tap. Display status on the toolbar.
+- Switch to audible tabs with optional titles and icons. Save and recall multiple ordered site mixes.
+- Add experimental voice-band and background sliders, stereo-to-mono background verification and short-window timing votes.
+- Request a viewport-sized delayed picture with selectable ceilings, bounded dynamic buffering and optional hardware preference.
+- Expand regression and simulated endurance tests. See [results and limitations](docs/CONTINUITY.md).

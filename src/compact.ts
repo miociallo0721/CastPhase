@@ -44,7 +44,7 @@ export function compact(t: Translate, call: Send) {
   toggle("prefsButton", "prefs");
   add.insertAdjacentHTML(
     "afterend",
-    `<details id="optional"><summary>${t("Picture options|画面选项|映像オプション")}</summary><label><input type="checkbox" id="control">${t("Allow rewind, pause or slowdown this session|本次允许自动回退、暂停或减速|今回は巻き戻し・一時停止・減速を許可")}</label><label><input type="checkbox" id="hd">${t("Capture video for delayed playback (up to 720p)|捕获画面供延迟窗口使用（最高 720p）|遅延表示用に映像を取得（最大 720p）")}</label></details>
+    `<details id="optional"><summary>${t("Picture options|画面选项|映像オプション")}</summary><label><input type="checkbox" id="control">${t("Allow rewind, pause or slowdown this session|本次允许自动回退、暂停或减速|今回は巻き戻し・一時停止・減速を許可")}</label><label><input type="checkbox" id="hd">${t("Capture for delayed viewing|捕获画面供延迟窗口使用|遅延表示用に映像を取得")}</label><label id="qualityLabel" hidden>${t("Capture limit|捕获上限|取得上限")} <select id="quality"><option value="source">${t("Source|原画面|元映像")} · 4K 60</option><option value="hd">1080p 60</option><option value="economy">720p 30</option></select></label></details>
  <div id="quick" hidden>
  <div class="row"><strong id="health" role="status"></strong><i></i><button id="expand" aria-controls="syncDetails" aria-expanded="false">${t("Sync details|同步详情|同期の詳細")}${icon("M6 9l6 6 6-6")}</button></div>
  <section id="pair"><div>${screen}<div><small>${t("Picture|画面|映像")}</small><div id="picture"></div></div></div>
@@ -56,6 +56,9 @@ export function compact(t: Translate, call: Send) {
  <div id="syncDetails" hidden></div>`,
   );
   toggle("expand", "syncDetails");
+  const hd = el("hd") as HTMLInputElement;
+  hd.oninput = () => (el("qualityLabel").hidden = !hd.checked);
+  (el("quality") as HTMLSelectElement).value = localStorage.quality || "source";
   el("syncDetails").append(el("controls"), el("tracks"));
   const slider = el("master") as HTMLInputElement;
   slider.oninput = () => {
@@ -79,6 +82,7 @@ export function compact(t: Translate, call: Send) {
     if (!paired) el("syncDetails").hidden = false;
     el("quick").hidden = !paired;
     el("optional").hidden = !!d.ref;
+    if (d.ref) el("qualityLabel").hidden = true;
     if (d.ref)
       for (const id of ["control", "hd"])
         (el(id) as HTMLInputElement).checked = false;
@@ -94,6 +98,9 @@ export function compact(t: Translate, call: Send) {
     el("swap").onclick = () => void call("ref", { id: aux[0].id });
     const states = aux.map((s: any) => el("c" + s.id).querySelector("strong")!);
     const status =
+      states.find((x: HTMLElement) =>
+        ["warning", "error"].includes(x.dataset.tone!),
+      ) ??
       states.find((x: HTMLElement) => x.dataset.tone !== "success") ??
       states[0];
     const tone = status.dataset.tone;
@@ -229,17 +236,22 @@ export function recovery(t: Translate, call: Send) {
       !busy && phases[c.phase] ? t(phases[c.phase]) : "",
       c.rewind != null ? "DVR " + c.rewind.toFixed(1) + " s" : "",
       c.encrypted ? "EME" : "",
-      d.videoError || ref.signal === "black"
-        ? t("Video unavailable or protected|画面不可用或受保护|映像取得不可") +
-          (d.videoError ? " · " + d.videoError : "")
-        : late &&
-            !busy &&
-            !ref.hd &&
-            !["idle", "ready", "done"].includes(c.phase)
+      ["memory", "overload", "stalled"].includes(d.videoError)
+        ? t(
+            "Playback limit reached. Reconnect at a lower resolution.|播放受限，请重新连接并选择较低分辨率。|低い解像度で再接続してください。",
+          )
+        : d.videoError || ref.signal === "black"
           ? t(
-              "For a delayed window, reconnect with video delay enabled.|如需延迟窗口，请重新连接时在画面选项中开启。|遅延表示は再接続時に有効化してください。",
-            )
-          : "",
+              "Video unavailable or protected|画面不可用或受保护|映像取得不可",
+            ) + (d.videoError ? " · " + d.videoError : "")
+          : late &&
+              !busy &&
+              !ref.hd &&
+              !["idle", "ready", "done"].includes(c.phase)
+            ? t(
+                "For a delayed window, reconnect with video delay enabled.|如需延迟窗口，请重新连接时在画面选项中开启。|遅延表示は再接続時に有効化してください。",
+              )
+            : "",
     ]
       .filter(Boolean)
       .join(" · ");

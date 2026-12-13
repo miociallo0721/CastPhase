@@ -11,7 +11,12 @@ const lang =
       : "0");
 const t = (s: string) => s.split("|")[lang];
 const channel = new BroadcastChannel("castphase-" + location.hash.slice(1));
+let displayed = 0,
+  fps = 0,
+  mark = performance.now();
 let decoder: VideoDecoder | undefined,
+  limit = 0,
+  maxFrames = 0,
   delay = 0,
   bytes = 0,
   last = Date.now(),
@@ -50,12 +55,15 @@ channel.onmessage = ({ data }) => {
       canvas.width = data.width;
       canvas.height = data.height;
       delay = data.delay;
+      limit = data.limit;
+      maxFrames = data.frames;
       decoder = new VideoDecoder({
         output(frame) {
           try {
             if (!ended) {
               g.drawImage(frame, 0, 0);
               playing = true;
+              displayed++;
             }
           } finally {
             frame.close();
@@ -73,7 +81,7 @@ channel.onmessage = ({ data }) => {
       });
       frames.push(chunk);
       bytes += chunk.byteLength;
-      if (bytes > 96 * 1024 * 1024 || frames.length > 4750) stop("memory");
+      if (bytes > limit || frames.length > maxFrames) stop("memory");
     }
   } catch {
     stop("codec");
@@ -105,6 +113,11 @@ const tick = setInterval(() => {
   }
 }, 10);
 const report = setInterval(() => {
+  if (performance.now() - mark >= 1000) {
+    fps = Math.round((displayed * 1000) / (performance.now() - mark));
+    displayed = 0;
+    mark = performance.now();
+  }
   const queued = frames.length
     ? Math.min(delay, Date.now() - frames[0].timestamp / 1000)
     : 0;
@@ -120,7 +133,9 @@ const report = setInterval(() => {
     canvas.height +
     " · " +
     (bytes / 1048576).toFixed(1) +
-    " MiB";
+    " MiB · " +
+    fps +
+    " fps";
   channel.postMessage({ type: "progress", queued, bytes, playing });
 }, 200);
 window.addEventListener("pagehide", () => stop(""));

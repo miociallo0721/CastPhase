@@ -1,9 +1,11 @@
+import { Focus } from "./focus";
 declare const currentFrame: number, sampleRate: number;
 declare class AudioWorkletProcessor {
   port: MessagePort;
 }
 declare function registerProcessor(s: string, c: unknown): void;
 class Line extends AudioWorkletProcessor {
+  focus = new Focus();
   running = true;
   cap = sampleRate * 181;
   ring = new Float32Array(this.cap * 2);
@@ -30,6 +32,7 @@ class Line extends AudioWorkletProcessor {
       }
       this.target = Math.round((data.ms * sampleRate) / 1000);
       this.mono = data.mono;
+      this.focus.set(data.voice ?? 1, data.bed ?? 1);
     };
   }
   process(inputs: Float32Array[][], outputs: Float32Array[][]) {
@@ -89,6 +92,7 @@ class Line extends AudioWorkletProcessor {
         }
       }
     }
+    this.focus.process(out[0], out[1]);
     return true;
   }
 }

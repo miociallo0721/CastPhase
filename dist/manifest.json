@@ -1,10 +1,11 @@
 {
   "manifest_version": 3,
   "minimum_chrome_version": "116",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "name": "CastPhase",
   "description": "Your screen. Your commentary. In sync. Align and mix tab audio locally.",
-  "permissions": ["activeTab", "tabCapture", "offscreen", "scripting"],
+  "permissions": ["activeTab", "tabCapture", "offscreen", "scripting", "favicon"],
+  "optional_permissions": ["tabs"],
   "action": { "default_popup": "index.html" },
   "commands": {
     "_execute_action": { "suggested_key": { "default": "Alt+Shift+U" } }

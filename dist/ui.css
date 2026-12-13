@@ -868,3 +868,42 @@ body:not(.wide) #guide h2 {
 #prefs footer {
   margin-top: 10px;
 }
+#sourcesMenu {
+  padding: 10px 12px;
+  font-size: 12px;
+}
+#sourcesMenu div button {
+  display: flex;
+  width: 100%;
+  text-align: left;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+#sourcesMenu div span {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#sourcesMenu img {
+  width: 16px;
+}
+#sourcesMenu p,
+.focusMix p {
+  font-size: 12px;
+}
+#prefs > label {
+  display: block;
+  margin-top: 10px;
+}
+#verification {
+  margin-top: 10px;
+}
+.focusMix {
+  padding: 8px 10px;
+  font-size: 13px;
+}
+.focusMix small {
+  font-variant-numeric: tabular-nums;
+}

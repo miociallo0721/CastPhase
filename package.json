@@ -1,16 +1,18 @@
 {
   "name": "castphase",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "Your screen. Your commentary. In sync.",
   "scripts": {
-    "test": "node tests/line.mjs && tsx tests/check.ts",
+    "test": "node tests/line.mjs && tsx tests/continuity.ts && tsx tests/check.ts",
     "build": "node build.mjs",
     "browser": "node tests/browser.mjs",
     "lint": "tsc && eslint src",
     "speech": "tsx tests/speech.ts",
     "background": "npm run speech && CONTROL=1 npm run speech && DUEL=1 npm run speech && DRY=1 npm run speech",
     "appearance": "AUDIT=1 node tests/browser.mjs",
-    "colors": "node tests/colors.mjs"
+    "colors": "node tests/colors.mjs",
+    "soak": "node tests/soak.mjs",
+    "reverse": "REVERSE=1 node tests/browser.mjs"
   },
   "license": "MIT",
   "type": "commonjs",

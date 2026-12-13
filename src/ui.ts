@@ -1,3 +1,4 @@
+import { devices, findMix, saveMix } from "./library";
 import { compact, recovery } from "./compact";
 import { mountAlignment } from "./alignment";
 const timelines = new WeakMap<HTMLElement, ReturnType<typeof mountAlignment>>();
@@ -59,11 +60,32 @@ ${wide ? "" : `<nav>${btn("add", "Connect this tab|连接当前页|このタブ�
 <div id="controls"><nav>${select("mode", ["audio", "video", "hybrid"], ["Background|背景声|環境音", "Visual|画面|映像", "Hybrid|混合分析|両方"], "audio")}
 ${select("route", ["mix", "replace", "monitor"], ["Mix|混音|ミックス", "Commentary|仅解说|解説のみ", "Reference|仅参考|基準のみ"], "mix")}${btn("reset", "Reacquire|重新匹配|再検出")}<i></i>${btn("stop", "Stop all|全部停止|すべて停止", "danger")}</nav></div>
 <div id="tracks"></div>
-${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|总输出|マスター")}</b><i></i>${btn("save", "Save site mix|保存站点混音|サイト別保存")}${btn("forget", "Forget|清除|削除")}${btn("load", "Recall|载入|読込")}${"selectAudioOutput" in navigator.mediaDevices ? btn("sink", "Output device|输出设备|出力先") : ""}</div><canvas aria-label="FFT" id="fft" width="600" height="120"></canvas><small id="output"></small></section><details><summary>${t("Diagnostics & events|诊断和事件|診断とイベント")}</summary><pre id="diag"></pre>${btn("export", "Export JSON|导出 JSON|JSON 保存")}</details>` : ""}
+${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|总输出|マスター")}</b><i></i>${btn("save", "Save site mix|保存站点混音|サイト別保存")}${btn("forget", "Forget all|清除全部|全削除")}${btn("load", "Recall|载入|読込")}${"selectAudioOutput" in navigator.mediaDevices ? btn("sink", "Output device|输出设备|出力先") : ""}</div><canvas aria-label="FFT" id="fft" width="600" height="120"></canvas><small id="output"></small></section><details><summary>${t("Diagnostics & events|诊断和事件|診断とイベント")}</summary><pre id="diag"></pre>${btn("export", "Export JSON|导出 JSON|JSON 保存")}</details>` : ""}
 <footer><label>${t("Appearance|外观|外観")} ${select("theme", ["system", "dark", "light"], ["System|跟随系统|自動", "Dark|深色|ダーク", "Light|浅色|ライト"], "system")}</label><i></i><span id="status"></span>
 <fieldset><legend>${t("Color collection|配色主题|カラー")}</legend>${collections}</fieldset></footer>`;
 const quick = wide ? null : compact(t, call),
   recover = recovery(t, call);
+const browse = devices(
+  t,
+  wide ? document.querySelector("footer")! : el("syncDetails"),
+);
+let current: any;
+el("controls").insertAdjacentHTML(
+  "beforeend",
+  '<div class="row" id="verification">' +
+    btn("check", "Check sync|检查同步|同期を確認") +
+    '<small role="status"></small></div>',
+);
+const prefs = wide ? document.querySelector("footer")! : el("prefs");
+prefs.insertAdjacentHTML(
+  "beforeend",
+  '<label><input type="checkbox" id="remember">' +
+    t(
+      "Recall saved mix on pairing|配对后载入已保存混音|接続時に保存済みミックスを使用",
+    ) +
+    "</label>",
+);
+(el("remember") as HTMLInputElement).checked = localStorage.remember === "true";
 let sources: any[] = [];
 let previous = "?",
   report: any = {};
@@ -74,7 +96,31 @@ function render(d: any) {
       "Source disconnected|媒体源已断开|接続が解除されました",
     );
   }
+  current = d;
+  browse(d);
   sources = d.sources;
+  const checks = sources.filter((s) => s.id !== d.ref && s.check);
+  el("verification").hidden = sources.length < 2;
+  const checking = checks.some((s) => s.check.pending);
+  el("verification").querySelector("button")!.disabled =
+    checking ||
+    ["checking", "pause", "seek", "verify", "slow"].includes(
+      d.correction?.phase,
+    );
+  el("verification").querySelector("small")!.textContent = checks
+    .map(
+      (s, i) =>
+        (checks.length > 1 ? i + 1 + " · " : "") +
+        (s.check.pending
+          ? t("Checking…|复核中…|確認中")
+          : s.check.residual == null
+            ? t("Insufficient evidence|证据不足|証拠不足")
+            : t("Last residual |上次残差 |前回の差 ") +
+              Math.round(s.check.residual) +
+              " ms"),
+    )
+    .join(" / ");
+
   const key = d.ref + ":" + d.sources.map((s: any) => s.id).join();
   const changed = previous !== key;
   previous = key;
@@ -154,6 +200,14 @@ function render(d: any) {
  ${
    wide
      ? `<div class="row"><label>${t("Pan|声像|パン")} <input type="range" min="-1" max="1" step=".01" data-key="pan"></label>${btn("mono", "Mono|单声道|モノ")}${btn("normalize", "Level RMS|均衡响度|音量補正")}${s.visual ? '<label>Crop % <input data-key="crop" type="number" min="0" max="40"></label>' : ""}</div>
+ ${
+   reference
+     ? ""
+     : `<details class="focusMix"><summary>${t("Voice focus · experimental|解说增强 · 实验性|音声強調 · 試験版")}</summary>
+ <p>${t("Center speech band. Centered effects and mono sound can leak through.|提取居中人声频段，单声道和居中音效可能混入。|中央音声帯域。モノラル音や効果音も含まれます。")}</p>
+ <div class="row"><label>${t("Voice|解说人声|音声")} <input type="range" data-key="voice" min="0" max="2" step=".01"></label><small class="voiceValue"></small></div>
+ <div class="row"><label>${t("Background|解说背景|背景音")} <input type="range" data-key="bed" min="0" max="1" step=".01"></label><small class="bedValue"></small></div></details>`
+ }
  <canvas width="600" height="120"></canvas><small>${t("Input waveform|输入波形|入力波形")}</small>
  ${reference ? "" : '<canvas width="600" height="120"></canvas><small class="legend">' + t("Offset|偏移|差") + " <span>" + t("Score|评分|スコア") + "</span> · " + t("Independent scales|独立缩放|個別スケール") + "</small>"}`
      : ""
@@ -180,6 +234,7 @@ function render(d: any) {
       status.textContent = label;
     };
     if (d.state !== "running") setStatus("error", d.state);
+    else if (s.interrupted) setStatus("error", t("Interrupted|信号中断|中断"));
     else if (reference) setStatus("reference", t("Reference|参考|基準"));
     else if (s.target > s.available * 1000)
       setStatus(
@@ -212,11 +267,35 @@ function render(d: any) {
       !reference &&
       !s.stable &&
       s.auto &&
+      !s.interrupted &&
       !s.conflict &&
       s.target <= s.available * 1000 &&
       d.state === "running"
     )
       setStatus("analysis", t("Matching…|匹配中…|照合中…"));
+    if (
+      !reference &&
+      s.auto &&
+      !s.conflict &&
+      d.state === "running" &&
+      !s.stable &&
+      !s.interrupted
+    ) {
+      if (s.condition === "holding")
+        setStatus("warning", t("Holding delay|保持上次延迟|遅延維持"));
+      if (s.condition === "attention")
+        setStatus("warning", t("Check sources|请检查来源|入力を確認"));
+    }
+    if (s.interrupted) setStatus("error", t("Interrupted|信号中断|中断"));
+    if (
+      !reference &&
+      d.mode === "video" &&
+      (!s.visual || !sources.find((a) => a.id === d.ref)?.visual)
+    )
+      setStatus(
+        "analysis",
+        t("Connect both with video|两路需开启画面|両方の映像が必要"),
+      );
     q("p").textContent =
       t("Buffer|缓冲|バッファ") +
       " " +
@@ -266,7 +345,7 @@ function render(d: any) {
           ? ""
           : s.audio?.background === false
             ? t("No steady background · |未检测到持续背景 · |環境音不足 · ")
-            : s.audio?.method === "side"
+            : ["side", "cross"].includes(s.audio?.method)
               ? t("Center removed · |已消除居中声 · |中央音除去 · ")
               : t("Background mask · |背景声筛选 · |環境音抽出 · ")) +
         t("Estimate|估算|推定") +
@@ -314,6 +393,9 @@ function render(d: any) {
     for (const k of ["mute", "solo", "mono", "normalize", "auto"])
       q("[data-key=" + k + "]")?.setAttribute("aria-pressed", String(!!s[k]));
     if (wide) {
+      if (!reference)
+        for (const k of ["voice", "bed"])
+          q("." + k + "Value").textContent = Math.round(s[k] * 100) + "%";
       const charts = card.querySelectorAll("canvas");
       charts.forEach((c) =>
         c.setAttribute("aria-label", c.nextElementSibling!.textContent!),
@@ -351,7 +433,7 @@ function render(d: any) {
       events: d.events,
       channels: d.sources.map((s: any) =>
         Object.fromEntries(
-          "sampleRate channelCount t gaps available applied target audio video drift motion"
+          "condition check resolution sampleRate channelCount t gaps available applied target audio video drift motion"
             .split(" ")
             .map((k) => [k, s[k]]),
         ),
@@ -370,6 +452,18 @@ async function call(cmd: string, extra = {}) {
     if (data?.error || !data) throw Error(data?.error ?? "No response");
     if (cmd === "stop" || cmd === "remove") sources = [];
     render(data);
+    if (cmd === "add" && data.sources.length > 1) {
+      const preset = findMix(data);
+      if (preset && localStorage.remember === "true") {
+        await call("preset", preset);
+        if (preset.control && data.policy !== "auto") {
+          el("error").dataset.note = "true";
+          el("error").textContent = t(
+            "Saved player preference requires fresh consent.|上次使用了自动画面调整，本次需重新授权。|映像の自動調整には再許可が必要です。",
+          );
+        }
+      }
+    }
   } catch (e) {
     el("error").removeAttribute("data-note");
     const reason = String(e).replace(/^(Error: )+/, "");
@@ -395,6 +489,7 @@ main.onclick = (e) => {
     const hd = !sources.length && (el("hd") as HTMLInputElement).checked;
     void call("add", {
       hd,
+      quality: localStorage.quality || "source",
       control: !sources.length && (el("control") as HTMLInputElement).checked,
       visual: hd || localStorage.visual === "true",
     }).finally(() => {
@@ -410,27 +505,22 @@ main.onclick = (e) => {
     return;
   }
   if (k === "save") {
-    localStorage.mix = JSON.stringify(
-      sources.map(({ site, volume, pan, trim, auto, mono, mute }) => ({
-        site,
-        volume,
-        pan,
-        trim,
-        auto,
-        mono,
-        mute,
-      })),
-    );
+    if (!saveMix(current)) {
+      el("error").textContent = t(
+        "Reconnect before saving|请重新连接后再保存|再接続してください",
+      );
+      return;
+    }
     el("error").dataset.note = "true";
     el("error").textContent = t("Saved locally|已本地保存|保存しました");
     return;
   }
   if (k === "load") {
-    if (!localStorage.mix) {
+    if (!findMix(current)) {
       el("error").textContent = t("No saved mix|尚未保存|未保存");
       return;
     }
-    void call("preset", { values: JSON.parse(localStorage.mix) });
+    void call("preset", findMix(current));
     return;
   }
   if (k === "sink") {
@@ -460,6 +550,14 @@ main.onclick = (e) => {
 };
 main.onchange = (e) => {
   const x = e.target as HTMLInputElement;
+  if (x.id === "remember") {
+    localStorage.remember = String(x.checked);
+    return;
+  }
+  if (x.id === "quality") {
+    localStorage.quality = x.value;
+    return;
+  }
   if (x.type === "text") return;
   if (["master", "control", "hd"].includes(x.id)) return;
   if (x.id === "theme" || x.name === "collection") return;

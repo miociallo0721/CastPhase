@@ -1,6 +1,14 @@
 "use strict";
 (() => {
   var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __esm = (fn, res, err) => function __init() {
+    if (err) throw err[0];
+    try {
+      return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+    } catch (e) {
+      throw err = [e], e;
+    }
+  };
   var __commonJS = (cb, mod) => function __require() {
     try {
       return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
@@ -9,10 +17,54 @@
     }
   };
 
+  // src/focus.ts
+  var Focus;
+  var init_focus = __esm({
+    "src/focus.ts"() {
+      "use strict";
+      Focus = class {
+        lo = 0;
+        hi = 0;
+        mid = 0;
+        side = 0;
+        voice = 1;
+        bed = 1;
+        a = 1;
+        b = 1;
+        set(voice, bed) {
+          this.a = voice;
+          this.b = bed;
+        }
+        process(l, r) {
+          if (this.voice === 1 && this.bed === 1 && this.a === 1 && this.b === 1)
+            return;
+          for (let i = 0; i < l.length; i++) {
+            const m = (l[i] + r[i]) * 0.5, s = (l[i] - r[i]) * 0.5;
+            this.lo += 0.01944 * (m - this.lo);
+            this.hi += 0.4076 * (m - this.hi);
+            const band = this.hi - this.lo;
+            this.mid += 2e-3 * (band * band - this.mid);
+            this.side += 2e-3 * (s * s - this.side);
+            const center = band * this.mid / (this.mid + 2 * this.side + 1e-12);
+            this.voice += (this.a - this.voice) * 3e-3;
+            this.bed += (this.b - this.bed) * 3e-3;
+            const cut = (this.voice - this.bed) * center;
+            l[i] = l[i] * this.bed + cut;
+            r[i] = r[i] * this.bed + cut;
+          }
+          if (Math.abs(this.voice - this.a) < 1e-6) this.voice = this.a;
+          if (Math.abs(this.bed - this.b) < 1e-6) this.bed = this.b;
+        }
+      };
+    }
+  });
+
   // src/processor.ts
   var require_processor = __commonJS({
     "src/processor.ts"() {
+      init_focus();
       var Line = class extends AudioWorkletProcessor {
+        focus = new Focus();
         running = true;
         cap = sampleRate * 181;
         ring = new Float32Array(this.cap * 2);
@@ -39,6 +91,7 @@
             }
             this.target = Math.round(data.ms * sampleRate / 1e3);
             this.mono = data.mono;
+            this.focus.set(data.voice ?? 1, data.bed ?? 1);
           };
         }
         process(inputs, outputs) {
@@ -84,6 +137,7 @@
               }
             }
           }
+          this.focus.process(out[0], out[1]);
           return true;
         }
       };
