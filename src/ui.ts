@@ -506,6 +506,7 @@ async function dispatch(cmd: string, extra: any) {
   try {
     const data = await chrome.runtime.sendMessage({
       to: "host",
+      compact: !wide,
       cmd,
       ...extra,
     });

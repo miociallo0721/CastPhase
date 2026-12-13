@@ -1180,6 +1180,7 @@ ${wide ? `<section id="mix"><div class="row"><b>${t("MASTER OUTPUT|\u603B\u8F93\
         try {
           const data = await chrome.runtime.sendMessage({
             to: "host",
+            compact: !wide,
             cmd,
             ...extra
           });

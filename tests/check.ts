@@ -5,6 +5,26 @@ import { mkdirSync, writeFileSync } from "node:fs";
 const start = performance.now(),
   cpu = process.cpuUsage();
 assert.equal(fft(Float64Array.of(1, 0, 0, 0))[2], 1);
+// Compare every magnitude against a direct DFT, reusing the same scratch
+// arrays on a second input to catch imaginary-channel contamination.
+const imaginary = new Float64Array(256),
+  half = new Float64Array(128);
+for (const tone of [7.2, 37.8]) {
+  const x = Float64Array.from({ length: 256 }, (_, i) =>
+    Math.sin((2 * Math.PI * tone * i) / 256),
+  );
+  fft(x.slice(), imaginary, half);
+  for (let k = 0; k < 128; k++) {
+    let real = 0,
+      im = 0;
+    for (let i = 0; i < 256; i++) {
+      const theta = (2 * Math.PI * k * i) / 256;
+      real += x[i] * Math.cos(theta);
+      im -= x[i] * Math.sin(theta);
+    }
+    assert(Math.abs(Math.hypot(real, im) - half[k]) < 1e-9);
+  }
+}
 const clock = new Timeline();
 assert(!clock.update(0, 10).stable);
 for (let i = 1; i < 10; i++) assert(clock.update(i, i + 10).stable);
@@ -118,7 +138,9 @@ assert.equal(search(frames(0), frames(8), 199, 100, 25)?.lag, 8);
 assert(!search(frames(0), frames(500), 199, 100, 25)?.valid);
 mkdirSync("artifacts/results", { recursive: true });
 writeFileSync(
-  process.env.COMPETING ? "artifacts/results/competing.json" : "artifacts/results/benchmark.json",
+  process.env.COMPETING
+    ? "artifacts/results/competing.json"
+    : "artifacts/results/benchmark.json",
   JSON.stringify(
     {
       cpu: os.cpus()[0].model,

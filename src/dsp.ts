@@ -1,6 +1,22 @@
-export function fft(x: Float64Array) {
-  const n = x.length,
-    y = new Float64Array(n);
+// The live analyser always uses a 256-point transform.
+const hann = Float64Array.from(
+  { length: 240 },
+  (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / 240),
+);
+const cos = Float64Array.from({ length: 128 }, (_, i) =>
+  Math.cos((Math.PI * i) / 128),
+);
+const sin = Float64Array.from(
+  { length: 128 },
+  (_, i) => -Math.sin((Math.PI * i) / 128),
+);
+export function fft(
+  x: Float64Array,
+  y = new Float64Array(x.length),
+  output = new Float64Array(x.length),
+) {
+  const n = x.length;
+  y.fill(0);
   for (let i = 1, j = 0; i < n; i++) {
     let b = n >> 1;
     while (j & b) {
@@ -12,8 +28,9 @@ export function fft(x: Float64Array) {
   }
   for (let k = 1; k < n; k *= 2)
     for (let j = 0; j < k; j++) {
-      const c = Math.cos((Math.PI * j) / k),
-        s = -Math.sin((Math.PI * j) / k);
+      const index = (128 * j) / k;
+      const c = n === 256 ? cos[index] : Math.cos((Math.PI * j) / k),
+        s = n === 256 ? sin[index] : -Math.sin((Math.PI * j) / k);
       for (let i = j; i < n; i += 2 * k) {
         const a = x[i + k] * c - y[i + k] * s,
           b = x[i + k] * s + y[i + k] * c;
@@ -23,7 +40,8 @@ export function fft(x: Float64Array) {
         y[i] += b;
       }
     }
-  return x.map((a, i) => Math.hypot(a, y[i]));
+  for (let i = 0; i < output.length; i++) output[i] = Math.hypot(x[i], y[i]);
+  return output;
 }
 export type Features = Map<number, Float32Array>;
 export class Track {
@@ -35,20 +53,25 @@ export class Track {
   bed = new Float32Array(128);
   residual = new Float32Array(128);
 
+  private frame = new Float32Array(240);
+  private real = new Float64Array(256);
+  private imaginary = new Float64Array(256);
+  private magnitude = new Float64Array(128);
   last = -1;
   add(t: number, p: Float32Array) {
     this.last = t;
     this.pcm.set(t, p);
-    const frame = new Float32Array(240);
+    const frame = this.frame;
     frame.set(this.pcm.get(t - 1) ?? p);
     frame.set(p, 120);
     p = frame;
-    const x = new Float64Array(256),
-      mean = p.reduce((a, b) => a + b, 0) / p.length;
-    for (let i = 0; i < p.length; i++)
-      x[i] =
-        (p[i] - mean) * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / p.length));
-    const f = fft(x),
+    const x = this.real;
+    x.fill(0, 240);
+    let mean = 0;
+    for (let i = 0; i < 240; i++) mean += p[i];
+    mean /= 240;
+    for (let i = 0; i < 240; i++) x[i] = (p[i] - mean) * hann[i];
+    const f = fft(x, this.imaginary, this.magnitude),
       v = new Float32Array(16);
     // A dry voice has sparse harmonic spectra with near-empty pauses.
     // Require a persistent broadband floor or sustained non-silent energy.
@@ -193,16 +216,17 @@ export function estimate(a: Track, b: Track, hint?: number) {
     });
   const ex = level(x),
     ey = level(y),
-    bx = ex.slice().sort()[28],
-    by = ey.slice().sort()[28];
-  function ambience(track: Track, end: number, e: Float32Array) {
-    const energy = e.slice().sort();
+    sortedX = ex.slice().sort(),
+    sortedY = ey.slice().sort(),
+    bx = sortedX[28],
+    by = sortedY[28];
+  function ambience(track: Track, end: number, energy: Float32Array) {
     let textured = 0;
     for (let i = 0; i < 104; i++)
       if ((track.texture.get(end - i) ?? 0) > 0.12) textured++;
     return { textured, floor: energy[12] / (energy[91] + 1e-15) };
   }
-  const beds = [ambience(a, t, ex), ambience(b, t - m.lag, ey)];
+  const beds = [ambience(a, t, sortedX), ambience(b, t - m.lag, sortedY)];
   const background = beds.every((b) => b.textured >= 24 || b.floor > 0.012);
   const weights = ex.map(
     (v, i) =>

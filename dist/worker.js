@@ -134,8 +134,9 @@
   });
 
   // src/dsp.ts
-  function fft(x) {
-    const n = x.length, y = new Float64Array(n);
+  function fft(x, y = new Float64Array(x.length), output = new Float64Array(x.length)) {
+    const n = x.length;
+    y.fill(0);
     for (let i = 1, j = 0; i < n; i++) {
       let b = n >> 1;
       while (j & b) {
@@ -147,7 +148,8 @@
     }
     for (let k = 1; k < n; k *= 2)
       for (let j = 0; j < k; j++) {
-        const c = Math.cos(Math.PI * j / k), s = -Math.sin(Math.PI * j / k);
+        const index = 128 * j / k;
+        const c = n === 256 ? cos[index] : Math.cos(Math.PI * j / k), s = n === 256 ? sin[index] : -Math.sin(Math.PI * j / k);
         for (let i = j; i < n; i += 2 * k) {
           const a = x[i + k] * c - y[i + k] * s, b = x[i + k] * s + y[i + k] * c;
           x[i + k] = x[i] - a;
@@ -156,7 +158,8 @@
           y[i] += b;
         }
       }
-    return x.map((a, i) => Math.hypot(a, y[i]));
+    for (let i = 0; i < output.length; i++) output[i] = Math.hypot(x[i], y[i]);
+    return output;
   }
   function search(a, b, end, limit = 9e3, n = 125, hint) {
     const peaks = [];
@@ -227,15 +230,14 @@
       for (let i = j * 120; i < (j + 1) * 120; i++) e += p[i] * p[i];
       return e;
     });
-    const ex = level(x), ey = level(y), bx = ex.slice().sort()[28], by = ey.slice().sort()[28];
-    function ambience(track, end2, e) {
-      const energy = e.slice().sort();
+    const ex = level(x), ey = level(y), sortedX = ex.slice().sort(), sortedY = ey.slice().sort(), bx = sortedX[28], by = sortedY[28];
+    function ambience(track, end2, energy) {
       let textured = 0;
       for (let i = 0; i < 104; i++)
         if ((track.texture.get(end2 - i) ?? 0) > 0.12) textured++;
       return { textured, floor: energy[12] / (energy[91] + 1e-15) };
     }
-    const beds = [ambience(a, t, ex), ambience(b, t - m.lag, ey)];
+    const beds = [ambience(a, t, sortedX), ambience(b, t - m.lag, sortedY)];
     const background = beds.every((b2) => b2.textured >= 24 || b2.floor > 0.012);
     const weights = ex.map(
       (v, i) => Math.min(1, 1.6 * bx / (v + 1e-12)) * Math.min(1, 1.6 * by / (ey[i] + 1e-12))
@@ -276,10 +278,22 @@
       valid: background && coverage >= 12 && m.margin > 0.025 && (m.valid && peak > 0.15 || peak > 0.32 && m.score > 0.07 && Math.min(...m.windows) > -0.01)
     };
   }
-  var Track, Timeline;
+  var hann, cos, sin, Track, Timeline;
   var init_dsp = __esm({
     "src/dsp.ts"() {
       "use strict";
+      hann = Float64Array.from(
+        { length: 240 },
+        (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / 240)
+      );
+      cos = Float64Array.from(
+        { length: 128 },
+        (_, i) => Math.cos(Math.PI * i / 128)
+      );
+      sin = Float64Array.from(
+        { length: 128 },
+        (_, i) => -Math.sin(Math.PI * i / 128)
+      );
       Track = class {
         pcm = /* @__PURE__ */ new Map();
         texture = /* @__PURE__ */ new Map();
@@ -288,18 +302,25 @@
         // harmonics usually rise well above this slowly moving lower envelope.
         bed = new Float32Array(128);
         residual = new Float32Array(128);
+        frame = new Float32Array(240);
+        real = new Float64Array(256);
+        imaginary = new Float64Array(256);
+        magnitude = new Float64Array(128);
         last = -1;
         add(t, p) {
           this.last = t;
           this.pcm.set(t, p);
-          const frame = new Float32Array(240);
+          const frame = this.frame;
           frame.set(this.pcm.get(t - 1) ?? p);
           frame.set(p, 120);
           p = frame;
-          const x = new Float64Array(256), mean = p.reduce((a, b) => a + b, 0) / p.length;
-          for (let i = 0; i < p.length; i++)
-            x[i] = (p[i] - mean) * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / p.length));
-          const f = fft(x), v = new Float32Array(16);
+          const x = this.real;
+          x.fill(0, 240);
+          let mean = 0;
+          for (let i = 0; i < 240; i++) mean += p[i];
+          mean /= 240;
+          for (let i = 0; i < 240; i++) x[i] = (p[i] - mean) * hann[i];
+          const f = fft(x, this.imaginary, this.magnitude), v = new Float32Array(16);
           let powerSum = 0, logSum = 0;
           for (let k = 4; k < 118; k++) {
             const power = f[k] * f[k] + 1e-12;

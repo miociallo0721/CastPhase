@@ -969,7 +969,7 @@
       function remove(id) {
         const c = channels.get(id);
         if (!c) return;
-        releaseControls();
+        if (!relay || id === ref || channels.size <= 2) releaseControls();
         channels.delete(id);
         if (channels.size === 1) route = "mix";
         c.stream.getTracks().forEach((t) => t.stop());
@@ -1102,7 +1102,12 @@
             }
             if (mode !== "video" && data.rms > 1e-4) s.activityAt = Date.now();
             Object.assign(s, metrics);
-            s.wave = Array.from(p);
+            if (mode === "video") {
+              c.wave = p;
+              return;
+            }
+            c.wave ??= new Float32Array(p.length);
+            c.wave.set(p);
             worker.postMessage({ id: d.id, p, side, t: data.t }, [
               p.buffer,
               side.buffer
@@ -1460,7 +1465,7 @@
         if (!["get", "metadata", "check"].includes(d.cmd)) routeAll();
         notify();
         return {
-          ...output(),
+          ...d.compact ? {} : output(),
           ack: acknowledgements.get(d.client),
           revision: ++revision,
           sessionHealth: health,
@@ -1491,7 +1496,10 @@
           mode,
           route,
           ref,
-          sources: Array.from(channels.values(), (c) => c.s),
+          sources: Array.from(channels.values(), ({ s: s2, wave }) => {
+            if (d.compact) return { ...s2, history: void 0 };
+            return wave ? { ...s2, wave: Array.from(wave) } : s2;
+          }),
           events,
           busy,
           cost,

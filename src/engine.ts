@@ -132,6 +132,7 @@ type Channel = {
   previous?: Float32Array;
   settledSince?: number;
   lastResize?: number;
+  wave?: Float32Array;
 };
 const channels = new Map<number, Channel>(),
   events: string[] = [];
@@ -366,7 +367,8 @@ function runWorker() {
 function remove(id: number) {
   const c = channels.get(id);
   if (!c) return;
-  releaseControls();
+  // A third commentary leaving does not change the picture clock.
+  if (!relay || id === ref || channels.size <= 2) releaseControls();
   channels.delete(id);
   if (channels.size === 1) route = "mix";
   c.stream.getTracks().forEach((t) => t.stop());
@@ -516,7 +518,12 @@ async function add(d: any) {
       }
       if (mode !== "video" && data.rms > 0.0001) s.activityAt = Date.now();
       Object.assign(s, metrics);
-      s.wave = Array.from(p);
+      if (mode === "video") {
+        c.wave = p;
+        return;
+      }
+      c.wave ??= new Float32Array(p.length);
+      c.wave.set(p);
       worker.postMessage({ id: d.id, p, side, t: data.t }, [
         p.buffer,
         side.buffer,
@@ -965,7 +972,7 @@ async function command(d: any) {
   if (!["get", "metadata", "check"].includes(d.cmd)) routeAll();
   notify();
   return {
-    ...output(),
+    ...(d.compact ? {} : output()),
     ack: acknowledgements.get(d.client),
     revision: ++revision,
     sessionHealth: health,
@@ -999,7 +1006,10 @@ async function command(d: any) {
     mode,
     route,
     ref,
-    sources: Array.from(channels.values(), (c) => c.s),
+    sources: Array.from(channels.values(), ({ s, wave }) => {
+      if (d.compact) return { ...s, history: undefined };
+      return wave ? { ...s, wave: Array.from(wave) } : s;
+    }),
     events,
     busy,
     cost,
