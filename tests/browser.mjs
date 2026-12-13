@@ -218,14 +218,43 @@ try {
     assert.equal(state.sources[0].hd, !onDemand);
     await pic.evaluate(() => document.querySelector("video").play());
     const wait = async (fn) => {
+      const trace = [];
+      let lastRequest;
+
       let d;
       for (let i = 0; i < 85; i++) {
         d = await send("get");
         if (fn(d)) return d;
+        const row = d.sources[1];
+        if (row && row.request !== lastRequest) {
+          lastRequest = row.request;
+          const a = row.audio;
+          trace.push({
+            request: lastRequest,
+            watermarks: row.watermarks,
+            health: d.sessionHealth,
+            state: row.condition,
+            lag: a?.ms,
+            score: a?.score,
+            margin: a?.margin,
+            peak: a?.peak,
+            coverage: a?.coverage,
+            windows: a?.windows,
+            beds: a?.beds,
+            valid: a?.valid,
+            conflict: row.conflict,
+            video: row.video?.lag,
+            applied: row.applied,
+            residual: row.residual,
+          });
+          if (trace.length > 10) trace.shift();
+        }
         await sleep(300);
       }
       console.log(
         "Deadline",
+        fn.toString(),
+        JSON.stringify(trace),
         d.request,
         d.cost,
         d.events,
@@ -898,6 +927,25 @@ try {
     );
     console.log("PASS");
   }
+} catch (error) {
+  console.error("Browser scenario", {
+    reverse,
+    visual,
+    onDemand,
+    wrongTab,
+    speech,
+  });
+  for (const page of c.pages()) {
+    if (page.url().startsWith("chrome-extension://")) {
+      console.error(
+        page.url().split("#")[0],
+        await page
+          .evaluate(() => document.querySelector("#diag,output")?.textContent)
+          .catch(() => null),
+      );
+    }
+  }
+  throw error;
 } finally {
   await c.close();
   server.close();

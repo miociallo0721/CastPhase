@@ -1,10 +1,11 @@
-import { consensus } from "./consensus";
+import { consensus, locateBed } from "./consensus";
 import { Track, estimate, search, Timeline, type Features } from "./dsp";
 const tracks = new Map<
   number,
   {
     audioAt: number;
     motionAt: number;
+    videoTick: number;
     lastA?: number[];
     lastV?: number[];
     a: Track;
@@ -35,7 +36,7 @@ self.onmessage = ({ data: d }) => {
         if (id === d.ref || (d.only && d.only !== id)) continue;
         const hint = d.hints?.[id];
         const a = [r.a.last, b.a.last],
-          v = [r, b].map((t) => [...t.v.keys()].at(-1) ?? -100);
+          v = [r, b].map((t) => t.videoTick);
         const fresh = (w: number[], old?: number[]) =>
           w.every((n, i) => n > (old?.[i] ?? -1));
 
@@ -106,6 +107,21 @@ self.onmessage = ({ data: d }) => {
             }
           }
         }
+        if (
+          match &&
+          !best?.valid &&
+          match.background &&
+          match.score > 0.07 &&
+          match.beds.every((x) => x.textured >= 80) &&
+          !r.side &&
+          !b.side
+        ) {
+          const local = locateBed(r.a, b.a, match);
+          if (local) {
+            best = local;
+            method = "bed-votes";
+          }
+        }
         const audio = best ? { ...best, method } : undefined;
         let video =
           !visualFresh || d.mode === "audio"
@@ -113,10 +129,7 @@ self.onmessage = ({ data: d }) => {
             : search(
                 r.v,
                 b.v,
-                Math.min(
-                  [...r.v.keys()].at(-1) ?? 0,
-                  [...b.v.keys()].at(-1) ?? 0,
-                ),
+                Math.min(...v),
                 1800,
                 45,
                 hint / 100 || undefined,
@@ -128,10 +141,7 @@ self.onmessage = ({ data: d }) => {
           d.mode !== "audio" &&
           (!video?.valid || video.score <= 0.31 || video.margin <= 0.14)
         ) {
-          const end = Math.min(
-            [...r.coarse.keys()].at(-1) ?? 0,
-            [...b.coarse.keys()].at(-1) ?? 0,
-          );
+          const end = Math.floor(Math.min(...v) / 2);
           const slow = search(
             r.coarse,
             b.coarse,
@@ -193,6 +203,7 @@ self.onmessage = ({ data: d }) => {
       a: new Track(),
       audioAt: -1,
       motionAt: -1,
+      videoTick: -100,
       v: new Map(),
       coarse: new Map(),
       line: new Timeline(),
@@ -212,6 +223,7 @@ self.onmessage = ({ data: d }) => {
       channel.side = undefined;
   }
   if (d.v) {
+    tracks.get(d.id)!.videoTick = d.t;
     if (Math.hypot(...d.v) > 0.58) tracks.get(d.id)!.motionAt = d.t * 5;
     if (!v.has(d.t) || Math.hypot(...d.v) > Math.hypot(...v.get(d.t)!))
       v.set(d.t, d.v);

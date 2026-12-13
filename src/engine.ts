@@ -99,7 +99,7 @@ function notify() {
   }
 }
 import { Correction } from "./correction";
-import { Relay } from "./relay";
+import { Relay, requiredDelay } from "./relay";
 const correction = new Correction();
 let masterVolume = 1;
 let relay: Relay | undefined,
@@ -268,6 +268,22 @@ function runWorker() {
         cycleCost = Math.max(cost, cycleCost * 0.92);
       }
       busy = false;
+      if (
+        relay &&
+        current(
+          active,
+          { generation, epoch, request },
+          Date.now() - workerStarted,
+        )
+      ) {
+        const rows = Array.from(channels.values(), (c) => c.s).filter(
+          (s) => s.id !== ref,
+        );
+        if (!rows.some((s) => s.check?.pending)) {
+          relay.follow(requiredDelay(rows, request));
+          notify();
+        }
+      }
       return;
     }
     if (!current(d, { generation, request, epoch }, Date.now() - workerStarted))
@@ -342,8 +358,6 @@ function runWorker() {
       )
         correction.consider(ref, d.id, s.signed);
     }
-    if (relay && channels.size === 2 && s.auto)
-      relay.follow(d.stable ? -s.signed : undefined);
     notify();
     s.history.push([d.ms ?? null, d.audio?.score ?? d.video?.score ?? null]);
     s.history.splice(0, Math.max(0, s.history.length - 120));

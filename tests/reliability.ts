@@ -283,7 +283,17 @@ assert.equal(
 
 // Exercise the same message protocol used by the popup's delayed window.
 async function testVideoGrowth() {
-  const { Relay } = await import("../src/relay");
+  const { Relay, requiredDelay } = await import("../src/relay");
+  const track = { auto: true, confirmed: true, signed: -300, request: 7 };
+  const late = { ...track, signed: -1100, request: 6 };
+  assert.equal(requiredDelay([track, late], 7), 1100);
+  assert.equal(requiredDelay([late, track], 7), 1100);
+  assert.equal(requiredDelay([track, { ...late, auto: false }], 7), 300);
+  assert.equal(
+    requiredDelay([track, { ...late, confirmed: false }], 7),
+    undefined,
+  );
+  assert.equal(requiredDelay([track, late], 8), undefined);
   Object.defineProperty(globalThis, "window", {
     value: globalThis,
     configurable: true,
@@ -353,6 +363,10 @@ async function testVideoGrowth() {
     frame(extension);
     await wait(() => relay.outputDelay === extension);
     assert.equal(started, 3);
+    relay.follow(600, 17000);
+    await wait(() => extension === previous - 100);
+    frame(extension);
+    await wait(() => relay.outputDelay === extension);
     relay.follow(undefined, 17000);
     relay.follow(600, 18000);
     assert.equal(relay.delay, extension);
@@ -368,7 +382,7 @@ testVideoGrowth().catch((error) => {
   process.exitCode = 1;
 });
 
-import { identifies } from "../src/identity";
+import { identifies, locateTile } from "../src/identity";
 import {
   maxSources,
   mediaBudget,
@@ -381,6 +395,19 @@ const pixels = new Uint8ClampedArray(
   pattern.flatMap((bit) => [bit * 255, bit * 255, bit * 255, 255]),
 );
 assert(identifies(pixels, pattern));
+const tile = new Uint8ClampedArray(80 * 32 * 4).fill(128);
+for (let y = 0; y < 16; y++)
+  for (let x = 0; x < 64; x++) {
+    const i = 4 * ((y >> 2) * 16 + (x >> 2));
+    tile.set(pixels.subarray(i, i + 4), 4 * ((y + 5) * 80 + x + 13));
+  }
+assert(locateTile(tile, pattern));
+assert(
+  !locateTile(
+    tile,
+    pattern.map((n) => 1 - n),
+  ),
+);
 pixels.fill(255, 0, 4);
 assert(!identifies(pixels, pattern));
 assert.equal(maxSources, 4);

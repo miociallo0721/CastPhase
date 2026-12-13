@@ -1,4 +1,25 @@
 import { budget } from "./video";
+// A single picture must accommodate the latest arriving automatic track.
+// A missing observation must never be mistaken for spare buffer.
+export function requiredDelay(
+  rows: {
+    auto: boolean;
+    confirmed?: boolean;
+    signed: number;
+    request?: number;
+  }[],
+  request: number,
+) {
+  let lag = -Infinity,
+    fresh = false;
+  for (const row of rows) {
+    if (!row.auto) continue;
+    if (!row.confirmed) return;
+    fresh ||= row.request === request;
+    lag = Math.max(lag, -row.signed);
+  }
+  return fresh ? lag : undefined;
+}
 // Only the explicitly opened extension viewer receives video. No storage or network.
 export class Relay {
   readonly key = crypto.randomUUID();
@@ -60,7 +81,9 @@ export class Relay {
       }
       this.surplusSince ||= now;
       if (now - this.surplusSince < 15000) return;
-      delay = Math.max(floor, this.delay - 40);
+      const elapsed = now - this.surplusSince - 15000;
+      const step = Math.min(160, 40 + 20 * Math.floor(elapsed / 1000));
+      delay = Math.max(floor, this.delay - step);
     }
     this.shortfalls = 0;
     const { width, height, fps } = this.stats;

@@ -1,4 +1,4 @@
-import { identifies } from "./identity";
+import { locateTile } from "./identity";
 import { labels, type Health } from "./health";
 import { Relay } from "./relay";
 const canvas = document.querySelector("canvas")!,
@@ -228,8 +228,8 @@ async function checkTab(
   if (!proof?.size) return false;
   const [w, h, x, y, width, height] = proof.size;
   const canvas = document.createElement("canvas");
-  canvas.width = 16;
-  canvas.height = 4;
+  canvas.width = 80;
+  canvas.height = 32;
   const read = canvas.getContext("2d", { willReadFrequently: true })!;
   read.imageSmoothingEnabled = false;
   const sample = (fit = false) => {
@@ -240,21 +240,24 @@ async function checkTab(
       sy = fit ? scale : vh / h;
     read.drawImage(
       video,
-      x * sx + (vw - w * sx) / 2,
-      y * sy + (vh - h * sy) / 2,
-      width * sx,
-      height * sy,
+      (x - width / 8) * sx + (vw - w * sx) / 2,
+      (y - height / 2) * sy + (vh - h * sy) / 2,
+      width * sx * 1.25,
+      height * sy * 2,
       0,
       0,
-      16,
-      4,
+      80,
+      32,
     );
-    return identifies(read.getImageData(0, 0, 16, 4).data, proof.bits);
+    return locateTile(read.getImageData(0, 0, 80, 32).data, proof.bits);
   };
+  const visible = () =>
+    sample() ||
+    (video.videoWidth * h !== video.videoHeight * w && sample(true));
   let found = false;
   try {
     for (let i = 0; i < 30 && !ended; i++) {
-      if (sample() || sample(true)) {
+      if (visible()) {
         found = true;
         break;
       }
@@ -264,11 +267,11 @@ async function checkTab(
     await chrome.runtime.sendMessage({ to: "identify", clear: true });
   }
   if (ended) return false;
-  // The pointer or a player overlay may obscure the first corner.
+  // The pointer or a player overlay may obscure the first position.
   if (!found) return alternate ? false : checkTab(video, true);
   for (let i = 0; i < 20 && !ended; i++) {
     await new Promise((resolve) => setTimeout(resolve, 60));
-    if (!sample() && !sample(true)) return true;
+    if (!visible()) return true;
   }
   return false;
 }

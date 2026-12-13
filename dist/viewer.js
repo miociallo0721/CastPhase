@@ -18,11 +18,20 @@
   };
 
   // src/identity.ts
-  function identifies(data, bits) {
-    return bits.length === 64 && data.length === 256 && bits.every((bit, i) => {
-      const light = data[i * 4] + data[i * 4 + 1] + data[i * 4 + 2];
-      return bit ? light > 510 : light < 255;
-    });
+  function matches(data, bits, offset, step, stride) {
+    for (let i = 0; i < 64; i++) {
+      const j = 4 * (offset + i % 16 * step + (i >> 4) * stride);
+      const light = data[j] + data[j + 1] + data[j + 2];
+      if (bits[i] ? light <= 510 : light >= 255) return false;
+    }
+    return true;
+  }
+  function locateTile(data, bits) {
+    if (bits.length !== 64 || data.length !== 80 * 32 * 4) return false;
+    for (let y = 0; y < 20; y += 2)
+      for (let x = 0; x < 20; x += 2)
+        if (matches(data, bits, y * 80 + x, 4, 320)) return true;
+    return false;
   }
   var init_identity = __esm({
     "src/identity.ts"() {
@@ -178,7 +187,9 @@
             }
             this.surplusSince ||= now;
             if (now - this.surplusSince < 15e3) return;
-            delay = Math.max(floor, this.delay - 40);
+            const elapsed = now - this.surplusSince - 15e3;
+            const step = Math.min(160, 40 + 20 * Math.floor(elapsed / 1e3));
+            delay = Math.max(floor, this.delay - step);
           }
           this.shortfalls = 0;
           const { width, height, fps } = this.stats;
@@ -502,8 +513,8 @@
         if (!proof?.size) return false;
         const [w, h, x, y, width, height] = proof.size;
         const canvas2 = document.createElement("canvas");
-        canvas2.width = 16;
-        canvas2.height = 4;
+        canvas2.width = 80;
+        canvas2.height = 32;
         const read = canvas2.getContext("2d", { willReadFrequently: true });
         read.imageSmoothingEnabled = false;
         const sample = (fit = false) => {
@@ -512,21 +523,22 @@
           const sx = fit ? scale : vw / w, sy = fit ? scale : vh / h;
           read.drawImage(
             video,
-            x * sx + (vw - w * sx) / 2,
-            y * sy + (vh - h * sy) / 2,
-            width * sx,
-            height * sy,
+            (x - width / 8) * sx + (vw - w * sx) / 2,
+            (y - height / 2) * sy + (vh - h * sy) / 2,
+            width * sx * 1.25,
+            height * sy * 2,
             0,
             0,
-            16,
-            4
+            80,
+            32
           );
-          return identifies(read.getImageData(0, 0, 16, 4).data, proof.bits);
+          return locateTile(read.getImageData(0, 0, 80, 32).data, proof.bits);
         };
+        const visible = () => sample() || video.videoWidth * h !== video.videoHeight * w && sample(true);
         let found = false;
         try {
           for (let i = 0; i < 30 && !ended; i++) {
-            if (sample() || sample(true)) {
+            if (visible()) {
               found = true;
               break;
             }
@@ -539,7 +551,7 @@
         if (!found) return alternate ? false : checkTab(video, true);
         for (let i = 0; i < 20 && !ended; i++) {
           await new Promise((resolve) => setTimeout(resolve, 60));
-          if (!sample() && !sample(true)) return true;
+          if (!visible()) return true;
         }
         return false;
       }

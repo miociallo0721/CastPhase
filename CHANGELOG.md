@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fade output during picture stalls, retry insufficient automatic rewinds once and verify shared tabs across viewport scaling.
+- Track the latest automatic commentary, accelerate sustained surplus recovery and corroborate ambiguous short offsets with broadband audio.
+- Record recent measurement history and failed predicates for playback timeouts.
+
 - Preserve acknowledged audio timing during video refill and gradually drain sustained surplus. Verify the shared picture before encoding.
 - Reset source-specific timing on navigation and reference changes. Show recent locks separately from current confirmation.
 - Bound combined playback allocations and schedule high-load analysis by rotation.

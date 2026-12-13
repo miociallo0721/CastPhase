@@ -11,7 +11,11 @@ export function consensus(a: Track, b: Track, m: ReturnType<typeof estimate>) {
     Math.min(...m.windows) < 0
   )
     return;
-  const end = Math.min(a.last, b.last) + Math.min(0, m.lag);
+  const result = localVotes(a, b, m.lag);
+  if (result) return { ...m, ...result };
+}
+function localVotes(a: Track, b: Track, lag: number) {
+  const end = Math.min(a.last, b.last) + Math.min(0, lag);
   const votes: { shift: number; index: number; peak: number }[] = [];
   const y = new Float32Array(600),
     scores = new Float32Array(289);
@@ -21,7 +25,7 @@ export function consensus(a: Track, b: Track, m: ReturnType<typeof estimate>) {
     if (!x) continue;
     let ready = true;
     for (let k = 0; k < 5; k++) {
-      const p = b.pcm.get(t - m.lag - 2 + k);
+      const p = b.pcm.get(t - lag - 2 + k);
       if (!p) {
         ready = false;
         break;
@@ -67,10 +71,68 @@ export function consensus(a: Track, b: Track, m: ReturnType<typeof estimate>) {
   )
     return;
   return {
-    ...m,
-    ms: 20 * m.lag + median / 6,
+    ms: 20 * lag + median / 6,
     valid: true,
     shortWindows: group.length,
     localPeak: group.reduce((n, v) => n + v.peak, 0) / group.length,
   };
+}
+
+// A periodic volume envelope can obscure the spectral winner. Locate a
+// distinctive 20 ms slice in each direction, then verify across 48 windows.
+export function locateBed(
+  a: Track,
+  b: Track,
+  m: NonNullable<ReturnType<typeof estimate>>,
+) {
+  const end = Math.min(a.last, b.last);
+  for (const [x, y, sign] of [
+    [a, b, 1],
+    [b, a, -1],
+  ] as const) {
+    const samples = new Float32Array(202 * 120);
+    for (let j = 0; j < 202; j++) {
+      const p = y.pcm.get(end - 201 + j);
+      if (p) samples.set(p, j * 120);
+    }
+    for (const back of [1, 18, 39]) {
+      const p = x.pcm.get(end - back);
+      if (!p) continue;
+      const stop = (201 - back) * 120;
+      let energy = 0,
+        power = 0,
+        peak = 0,
+        second = 0,
+        at = 0;
+      for (let i = 0; i < 120; i++) {
+        energy += p[i] * p[i];
+        power += samples[i] * samples[i];
+      }
+      if (energy < 1e-7) continue;
+      for (let k = 0; k <= stop; k++) {
+        let xy = 0;
+        for (let i = 0; i < 120; i++) xy += p[i] * samples[k + i];
+        const score = Math.abs(xy) / Math.sqrt(energy * power + 1e-15);
+        if (score > peak) {
+          if (k - at > 5) second = peak;
+          at = k;
+          peak = score;
+        } else if (k - at > 5) second = Math.max(second, score);
+        power += samples[k + 120] ** 2 - samples[k] ** 2;
+      }
+      if (peak < 0.65 || peak - second < 0.14) continue;
+      const lag = sign * Math.round((stop - at) / 120);
+      const votes = localVotes(a, b, lag);
+      if (votes && votes.shortWindows >= 24)
+        return {
+          ...m,
+          ...votes,
+          lag,
+          peak,
+          score: votes.localPeak,
+          margin: peak - second,
+          valid: true,
+        };
+    }
+  }
 }

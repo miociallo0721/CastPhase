@@ -430,6 +430,16 @@
   });
 
   // src/relay.ts
+  function requiredDelay(rows, request) {
+    let lag = -Infinity, fresh = false;
+    for (const row of rows) {
+      if (!row.auto) continue;
+      if (!row.confirmed) return;
+      fresh ||= row.request === request;
+      lag = Math.max(lag, -row.signed);
+    }
+    return fresh ? lag : void 0;
+  }
   var Relay;
   var init_relay = __esm({
     "src/relay.ts"() {
@@ -524,7 +534,9 @@
             }
             this.surplusSince ||= now;
             if (now - this.surplusSince < 15e3) return;
-            delay = Math.max(floor, this.delay - 40);
+            const elapsed = now - this.surplusSince - 15e3;
+            const step = Math.min(160, 40 + 20 * Math.floor(elapsed / 1e3));
+            delay = Math.max(floor, this.delay - step);
           }
           this.shortfalls = 0;
           const { width, height, fps } = this.stats;
@@ -879,6 +891,19 @@
               cycleCost = Math.max(cost, cycleCost * 0.92);
             }
             busy = false;
+            if (relay && current(
+              active,
+              { generation, epoch, request },
+              Date.now() - workerStarted
+            )) {
+              const rows = Array.from(channels.values(), (c2) => c2.s).filter(
+                (s2) => s2.id !== ref
+              );
+              if (!rows.some((s2) => s2.check?.pending)) {
+                relay.follow(requiredDelay(rows, request));
+                notify();
+              }
+            }
             return;
           }
           if (!current(d, { generation, request, epoch }, Date.now() - workerStarted))
@@ -936,8 +961,6 @@
             if (!relay && channels.size === 2 && s.auto && !d.conflict && Math.abs(d.ms - s.signed) <= 80)
               correction.consider(ref, d.id, s.signed);
           }
-          if (relay && channels.size === 2 && s.auto)
-            relay.follow(d.stable ? -s.signed : void 0);
           notify();
           s.history.push([d.ms ?? null, d.audio?.score ?? d.video?.score ?? null]);
           s.history.splice(0, Math.max(0, s.history.length - 120));

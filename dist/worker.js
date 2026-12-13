@@ -21,7 +21,11 @@
   function consensus(a, b, m) {
     if (!m || !m.background || m.beds.some((x) => x.textured < 50) || m.score < 0.075 || m.margin < 0.025 || Math.min(...m.windows) < 0)
       return;
-    const end = Math.min(a.last, b.last) + Math.min(0, m.lag);
+    const result = localVotes(a, b, m.lag);
+    if (result) return { ...m, ...result };
+  }
+  function localVotes(a, b, lag) {
+    const end = Math.min(a.last, b.last) + Math.min(0, lag);
     const votes = [];
     const y = new Float32Array(600), scores = new Float32Array(289);
     for (let j = 0; j < 48; j++) {
@@ -30,7 +34,7 @@
       if (!x) continue;
       let ready = true;
       for (let k = 0; k < 5; k++) {
-        const p = b.pcm.get(t - m.lag - 2 + k);
+        const p = b.pcm.get(t - lag - 2 + k);
         if (!p) {
           ready = false;
           break;
@@ -69,12 +73,59 @@
     ))
       return;
     return {
-      ...m,
-      ms: 20 * m.lag + median / 6,
+      ms: 20 * lag + median / 6,
       valid: true,
       shortWindows: group.length,
       localPeak: group.reduce((n, v) => n + v.peak, 0) / group.length
     };
+  }
+  function locateBed(a, b, m) {
+    const end = Math.min(a.last, b.last);
+    for (const [x, y, sign] of [
+      [a, b, 1],
+      [b, a, -1]
+    ]) {
+      const samples = new Float32Array(202 * 120);
+      for (let j = 0; j < 202; j++) {
+        const p = y.pcm.get(end - 201 + j);
+        if (p) samples.set(p, j * 120);
+      }
+      for (const back of [1, 18, 39]) {
+        const p = x.pcm.get(end - back);
+        if (!p) continue;
+        const stop = (201 - back) * 120;
+        let energy = 0, power = 0, peak = 0, second = 0, at = 0;
+        for (let i = 0; i < 120; i++) {
+          energy += p[i] * p[i];
+          power += samples[i] * samples[i];
+        }
+        if (energy < 1e-7) continue;
+        for (let k = 0; k <= stop; k++) {
+          let xy = 0;
+          for (let i = 0; i < 120; i++) xy += p[i] * samples[k + i];
+          const score = Math.abs(xy) / Math.sqrt(energy * power + 1e-15);
+          if (score > peak) {
+            if (k - at > 5) second = peak;
+            at = k;
+            peak = score;
+          } else if (k - at > 5) second = Math.max(second, score);
+          power += samples[k + 120] ** 2 - samples[k] ** 2;
+        }
+        if (peak < 0.65 || peak - second < 0.14) continue;
+        const lag = sign * Math.round((stop - at) / 120);
+        const votes = localVotes(a, b, lag);
+        if (votes && votes.shortWindows >= 24)
+          return {
+            ...m,
+            ...votes,
+            lag,
+            peak,
+            score: votes.localPeak,
+            margin: peak - second,
+            valid: true
+          };
+      }
+    }
   }
   var init_consensus = __esm({
     "src/consensus.ts"() {
@@ -325,7 +376,7 @@
             for (const [id, b] of tracks) {
               if (id === d.ref || d.only && d.only !== id) continue;
               const hint = d.hints?.[id];
-              const a2 = [r.a.last, b.a.last], v2 = [r, b].map((t) => [...t.v.keys()].at(-1) ?? -100);
+              const a2 = [r.a.last, b.a.last], v2 = [r, b].map((t) => t.videoTick);
               const fresh = (w, old) => w.every((n, i) => n > (old?.[i] ?? -1));
               const audioFresh = fresh(a2, b.lastA) && Math.min(...a2) >= d.tick * 5 - 25 && Math.min(r.audioAt, b.audioAt) >= d.tick * 5 - 50;
               const visualFresh = fresh(v2, b.lastV) && Math.min(...v2) >= d.tick - 5 && Math.min(r.motionAt, b.motionAt) >= d.tick * 5 - 50;
@@ -359,23 +410,24 @@
                   }
                 }
               }
+              if (match && !best?.valid && match.background && match.score > 0.07 && match.beds.every((x) => x.textured >= 80) && !r.side && !b.side) {
+                const local = locateBed(r.a, b.a, match);
+                if (local) {
+                  best = local;
+                  method = "bed-votes";
+                }
+              }
               const audio = best ? { ...best, method } : void 0;
               let video = !visualFresh || d.mode === "audio" ? void 0 : search(
                 r.v,
                 b.v,
-                Math.min(
-                  [...r.v.keys()].at(-1) ?? 0,
-                  [...b.v.keys()].at(-1) ?? 0
-                ),
+                Math.min(...v2),
                 1800,
                 45,
                 hint / 100 || void 0
               );
               if (visualFresh && d.mode !== "audio" && (!video?.valid || video.score <= 0.31 || video.margin <= 0.14)) {
-                const end = Math.min(
-                  [...r.coarse.keys()].at(-1) ?? 0,
-                  [...b.coarse.keys()].at(-1) ?? 0
-                );
+                const end = Math.floor(Math.min(...v2) / 2);
                 const slow = search(
                   r.coarse,
                   b.coarse,
@@ -420,6 +472,7 @@
             a: new Track(),
             audioAt: -1,
             motionAt: -1,
+            videoTick: -100,
             v: /* @__PURE__ */ new Map(),
             coarse: /* @__PURE__ */ new Map(),
             line: new Timeline()
@@ -439,6 +492,7 @@
             channel.side = void 0;
         }
         if (d.v) {
+          tracks.get(d.id).videoTick = d.t;
           if (Math.hypot(...d.v) > 0.58) tracks.get(d.id).motionAt = d.t * 5;
           if (!v.has(d.t) || Math.hypot(...d.v) > Math.hypot(...v.get(d.t)))
             v.set(d.t, d.v);

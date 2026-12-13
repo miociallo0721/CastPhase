@@ -81,7 +81,7 @@ console.log(
   "Continuity, output filter and budgets passed. Peak L-R at 10% bed",
   side,
 );
-import { consensus } from "../src/consensus";
+import { consensus, locateBed } from "../src/consensus";
 import { Track, estimate } from "../src/dsp";
 const a = new Track(),
   b = new Track(),
@@ -104,3 +104,18 @@ const m = consensus(a, b, estimate(a, b));
 assert(m && Math.abs(m.ms + 280) < 1);
 assert(!consensus(a, other, estimate(a, b)));
 console.log("Local timing votes", m.shortWindows, m.ms);
+// A misleading volume-envelope candidate cannot authorize playback alone.
+const misleading = { ...m, lag: 57, valid: false, margin: 0.002 };
+for (const [x, y, expected] of [
+  [a, b, -280],
+  [b, a, 280],
+] as const) {
+  const located = locateBed(x, y, misleading);
+  assert(located && Math.abs(located.ms - expected) < 1);
+  assert(located.shortWindows >= 24);
+}
+assert(!locateBed(a, other, misleading));
+const repeat = new Track();
+for (let t = 0; t < 220; t++) repeat.add(t, a.pcm.get(t % 10)!);
+assert(!locateBed(repeat, repeat, misleading));
+console.log("Ambiguous envelope, unrelated and repeating beds passed");
