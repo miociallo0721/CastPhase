@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [1.1.0](https://github.com/miociallo0721/CastPhase/releases/tag/v1.1.0) · 2026-12-14
 
 - Fade output during picture stalls, retry insufficient automatic rewinds once and verify shared tabs across viewport scaling.
 - Track the latest automatic commentary, accelerate sustained surplus recovery and corroborate ambiguous short offsets with broadband audio.
